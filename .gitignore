@@ -1,0 +1,13 @@
+CLAUDE.md
+
+# raw datasets (downloaded, not committed — too large / redistributable from source instead)
+**/data/
+**/raw/
+*.pcap
+*.pcapng
+*.evtx
+*.7z
+*.zip
+*.tar.gz
+
+.DS_Store
