@@ -1,5 +1,5 @@
 # botsv3
 
-Source: https://github.com/splunk/botsv3
+Sumber: https://github.com/splunk/botsv3
 
-Status: not started.
+Status: belum mulai.

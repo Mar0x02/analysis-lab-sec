@@ -1,27 +1,28 @@
 # Security Analysis Lab — Portfolio
 
-Hands-on SOC/DFIR analysis writeups built on public attack datasets. Each lab picks a
-public dataset, works it through a real tool (Splunk, Wireshark, …), and documents
-findings as an incident-style writeup.
+Writeup analisis SOC/DFIR hands-on yang dibangun di atas dataset serangan publik. Tiap
+lab memilih satu dataset publik, mengerjakannya pakai tool asli (Splunk, Wireshark, …),
+dan mendokumentasikan temuannya sebagai writeup ala insiden.
 
-## Labs
+## Lab
 
 | Lab | Tool | Dataset | Status |
 |---|---|---|---|
-| [splunk/botsv1](splunk/botsv1) | Splunk | Splunk BOTS v1 | not started |
-| [splunk/botsv2](splunk/botsv2) | Splunk | Splunk BOTS v2 | not started |
-| [splunk/botsv3](splunk/botsv3) | Splunk | Splunk BOTS v3 | not started |
-| [splunk/attack_data](splunk/attack_data) | Splunk | splunk/attack_data | not started |
-| [wireshark](wireshark) | Wireshark | public PCAP samples | not started |
-| [windows-event-logs](windows-event-logs) | Windows Event Viewer / Splunk | EVTX-ATTACK-SAMPLES, Security-Datasets | not started |
+| [splunk/botsv1](splunk/botsv1) | Splunk | Splunk BOTS v1 | sedang berjalan |
+| [splunk/botsv2](splunk/botsv2) | Splunk | Splunk BOTS v2 | belum mulai |
+| [splunk/botsv3](splunk/botsv3) | Splunk | Splunk BOTS v3 | belum mulai |
+| [splunk/attack_data](splunk/attack_data) | Splunk | splunk/attack_data | belum mulai |
+| [wireshark](wireshark) | Wireshark | sampel PCAP publik | belum mulai |
+| [windows-event-logs](windows-event-logs) | Windows Event Viewer / Splunk | EVTX-ATTACK-SAMPLES, Security-Datasets | belum mulai |
 
-Writeups live in [writeups/](writeups), one per completed case, linked back to its lab.
+Writeup disimpan di [writeups/](writeups), satu per kasus yang selesai, ditautkan
+balik ke lab-nya.
 
-## How a lab works
+## Cara kerja satu lab
 
-1. Pick a case/dataset inside a lab folder.
-2. Download the raw dataset yourself from its upstream source (see that lab's README) —
-   raw data isn't committed to this repo.
-3. Analyze it with the lab's tool.
-4. Write the findings up using [writeups/TEMPLATE.md](writeups/TEMPLATE.md).
+1. Pilih satu kasus/dataset di dalam folder lab.
+2. Download sendiri dataset mentahnya dari sumber aslinya (lihat README lab itu) —
+   data mentah gak di-commit ke repo ini.
+3. Analisis pakai tool lab-nya.
+4. Tulis temuannya pakai [writeups/TEMPLATE.md](writeups/TEMPLATE.md).
 5. Commit.

@@ -1,15 +1,19 @@
-# Windows Event Log labs
+# Lab Windows Event Log
 
 ## Requirements
-- Windows Event Viewer, or Splunk with the Splunk Add-on for Windows (to query EVTX with SPL), to open/query `.evtx` files.
-- `python-evtx` or `Get-WinEvent` as lighter CLI alternatives.
+- Windows Event Viewer, atau Splunk dengan Splunk Add-on for Windows (buat query
+  EVTX pakai SPL), buat buka/query file `.evtx`.
+- `python-evtx` atau `Get-WinEvent` sebagai alternatif CLI yang lebih ringan.
 
-## Datasets
-- **evtx-attack-samples/** — https://github.com/sbousseaden/EVTX-ATTACK-SAMPLES (single EVTX samples per attack technique, good for focused detection-engineering writeups)
-- **security-datasets/** — https://github.com/OTRF/Security-Datasets (larger replayable datasets, often paired with Mordor/ATT&CK mappings)
+## Dataset
+- **evtx-attack-samples/** — https://github.com/sbousseaden/EVTX-ATTACK-SAMPLES
+  (sampel EVTX satuan per teknik serangan, cocok buat writeup detection-engineering
+  yang fokus)
+- **security-datasets/** — https://github.com/OTRF/Security-Datasets (dataset lebih
+  besar yang bisa di-replay, biasanya dipasangkan dengan Mordor/pemetaan ATT&CK)
 
-## Workflow
-1. Download the sample(s) for a technique into `<dataset>/data/` (gitignored).
-2. Load into Windows Event Viewer or Splunk and inspect the relevant Event IDs.
-3. Note which Event IDs / fields are the detection signal and why.
-4. Write the findings up in `writeups/`, mapping to the MITRE ATT&CK technique.
+## Alur kerja
+1. Download sampel buat satu teknik ke `<dataset>/data/` (di-gitignore).
+2. Buka di Windows Event Viewer atau Splunk, cek Event ID yang relevan.
+3. Catat Event ID/field mana yang jadi sinyal deteksi dan kenapa.
+4. Tulis temuannya di `writeups/`, dipetakan ke teknik MITRE ATT&CK-nya.

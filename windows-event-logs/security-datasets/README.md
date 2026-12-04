@@ -1,5 +1,5 @@
 # security-datasets
 
-Source: https://github.com/OTRF/Security-Datasets
+Sumber: https://github.com/OTRF/Security-Datasets
 
-Status: not started.
+Status: belum mulai.

@@ -1,16 +1,17 @@
-# Wireshark lab
+# Lab Wireshark
 
 ## Requirements
-- Wireshark (or `tshark` for CLI/scripted analysis).
+- Wireshark (atau `tshark` buat analisis lewat CLI/scripted).
 
-## Datasets
-None of the starred GitHub repos used for this project are PCAP repositories, so PCAPs
-need to come from a separate public source, e.g.:
-- https://www.malware-traffic-analysis.net/ — malware/C2 PCAPs with write-ups to compare against
-- https://www.netresec.com/?page=PcapFiles — curated list of public PCAP repositories
+## Dataset
+Gak ada satupun repo GitHub yang di-star buat project ini yang isinya PCAP, jadi
+PCAP-nya harus diambil dari sumber publik lain, misalnya:
+- https://www.malware-traffic-analysis.net/ — PCAP malware/C2 lengkap dengan
+  writeup-nya buat dibandingkan
+- https://www.netresec.com/?page=PcapFiles — daftar kurasi repo PCAP publik
 
-## Workflow
-1. Download a case's PCAP into `data/` (gitignored).
-2. Open in Wireshark, apply display filters, follow streams, export objects as needed.
-3. Save any reusable display filters / `tshark` commands under `filters/`.
-4. Write the findings up in `writeups/`.
+## Alur kerja
+1. Download PCAP kasusnya ke `data/` (di-gitignore).
+2. Buka di Wireshark, pakai display filter, follow stream, export object kalau perlu.
+3. Simpan display filter / command `tshark` yang bisa dipakai ulang di `filters/`.
+4. Tulis temuannya di `writeups/`.

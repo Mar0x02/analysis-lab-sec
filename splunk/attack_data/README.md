@@ -1,5 +1,5 @@
 # attack_data
 
-Source: https://github.com/splunk/attack_data
+Sumber: https://github.com/splunk/attack_data
 
-Status: not started.
+Status: belum mulai.
