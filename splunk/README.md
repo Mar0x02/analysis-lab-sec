@@ -3,8 +3,6 @@
 ## Requirements
 - Splunk Enterprise (free dev license, no cluster needed) — single instance is enough.
 - A few GB of free disk per dataset (BOTS datasets are multi-GB).
-- A Linux host/VM to run it on (Splunk Linux is amd64/x86_64 only — no ARM build). See
-  [VM-SETUP.md](VM-SETUP.md) for a VirtualBox + Ubuntu Server walkthrough on Windows.
 
 ## Datasets
 - **botsv1/** — https://github.com/splunk/botsv1 (Boss of the SOC v1)
