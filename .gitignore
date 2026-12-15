@@ -11,3 +11,6 @@ CLAUDE.md
 *.tar.gz
 
 .DS_Store
+
+# working notes / raw scratch material, not part of the portfolio
+scratchpad/
