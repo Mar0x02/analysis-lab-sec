@@ -158,7 +158,17 @@ index="botsv1" sourcetype=XmlWinEventLog User="WAYNECORPINC\bob.smith" EventID=1
 
 SHA256 dan IMPHASH **identik** — file yang sama, bukan payload stage baru.
 
-Cek tambahan: `AdapterTroubleshooter.exe` ini direplikasi ke folder masquerade
+Cek tambahan: cross-check hash `AdapterTroubleshooter.exe` (SHA256
+`9c971704f26c030424cd5719882df104c11219f38084c7683ba18fa9b36bfab2`) ke VirusTotal.
+
+![virustotal adaptertroubleshooter benign](../splunk/botsv1/assets/botsv1-virustotal-9c971704-adaptertroubleshooter-benign.png)
+
+Hasil: **0/60 detection**, "File distributed by Microsoft and Computernewb.com", tag
+`known-distributor`/`trusted` — genuine Microsoft Windows Adapter Troubleshooter,
+biner **benign**, bukan payload jahat.
+
+Kalau biner-nya sendiri bersih, kecurigaan pindah ke apa yang dia load.
+`AdapterTroubleshooter.exe` ini direplikasi ke folder masquerade
 (`C:\Windows\SysWOW64\QqJXZrBKCk72XzRgZs\`) sebagai preparation sebelum tindakan
 Cerber. DLL apa aja yang dia load (`EventCode=7`, Sysmon ImageLoaded):
 
@@ -181,8 +191,9 @@ Side-Loading (T1574.002)**.
 8/10 — di dataset ini), melainkan dua teknik lain yang terbukti: **break process tree**
 (T1036.009) — `explorer.exe` disisipkan short-lived di tengah lineage supaya rantai
 parent-child asli (payload → payload) terputus dan lebih sulit ditelusuri analis — dan
-**DLL side-loading** (T1574.002) — `AdapterTroubleshooter.exe` dipakai sebagai wadah
-legit-looking buat load `d3d9.dll` yang ditanam, sebelum spawn ulang `osk.exe`.
+**DLL side-loading** (T1574.002) — `AdapterTroubleshooter.exe` (biner benign, VT
+terkonfirmasi 0/60) dipakai sebagai wadah legit buat load `d3d9.dll` yang ditanam,
+sebelum spawn ulang `osk.exe`.
 
 ### 5. Initial access — jalur masuk macro
 
@@ -244,7 +255,7 @@ vektor spesifiknya: **T1204.002 (User Execution: Malicious File)**.
 - Dropper VBS: `%APPDATA%\20429.vbs`
 - Payload stage 1: `%APPDATA%\121214.tmp` — SHA256 `37397F8D8E4B3731749094D7B7CD2CF56CACB12DD69E0131F07DD78DFF6F262B` (VT 55/69, Cerber/Fimal/Cbpk)
 - Payload stage 2 (masquerade): `%APPDATA%\{35ACA89F-933F-6A5D-2776-A3589FB99832}\osk.exe` — hash sama persis, IMPHASH `E160EF8E55BB9D162DA4E266AFD9EEF3`
-- Folder masquerade: `C:\Windows\SysWOW64\QqJXZrBKCk72XzRgZs\` (berisi `AdapterTroubleshooter.exe` + planted `d3d9.dll` unsigned)
+- Folder masquerade: `C:\Windows\SysWOW64\QqJXZrBKCk72XzRgZs\` (berisi `AdapterTroubleshooter.exe` — biner benign, SHA256 `9c971704f26c030424cd5719882df104c11219f38084c7683ba18fa9b36bfab2`, VT 0/60 — + planted `d3d9.dll` unsigned)
 - Ransom note: `Desktop\# DECRYPT MY FILES #.{txt,vbs}`
 - C2 download: `solidaritedeproximite.org` (`37.187.37.150`, primary, 404) → `92.222.104.182` (fallback, berhasil)
 - C2 checkin pasca-eksekusi: `85.93.0.0/16:6892/udp` (ratusan IP, 48.197 event)

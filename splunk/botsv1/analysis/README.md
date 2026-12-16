@@ -75,12 +75,15 @@ Ringkasnya:
    yang cuma hidup ~21 detik sebelum di-terminate bareng proses `osk.exe` yang
    memanggilnya (T1055 — dugaan dari pola behavior, bukan hollowing yang dikonfirmasi
    lewat memory evidence). Selama hidup, `explorer.exe` sempat jadi parent
-   `AdapterTroubleshooter.exe` — biner ini direplikasi ke
+   `AdapterTroubleshooter.exe` (SHA256 `9c971704f26c030424cd5719882df104c11219f38084c7683ba18fa9b36bfab2`
+   — dicek VirusTotal **0/60, tag `known-distributor`/`trusted`**, genuine Microsoft
+   Windows Adapter Troubleshooter) — biner **benign** ini direplikasi ke
    `C:\Windows\SysWOW64\QqJXZrBKCk72XzRgZs\` sebagai preparation sebelum tindakan Cerber,
    dan begitu dieksekusi dia me-load `d3d9.dll` yang ditanam di folder yang sama
    (`Signed=false`), beda sama semua DLL lain yang dia-load yang `Signed=true, Microsoft
-   Windows` — pola **DLL Side-Loading (T1574.002)**, dikonfirmasi lewat Sysmon EventCode=7
-   (ImageLoaded). `AdapterTroubleshooter.exe` lalu spawn ulang `osk.exe` — dikonfirmasi
+   Windows` — pola **DLL Side-Loading (T1574.002)**: biner legit dipakai sebagai wadah
+   buat load DLL jahat, dikonfirmasi lewat Sysmon EventCode=7 (ImageLoaded).
+   `AdapterTroubleshooter.exe` lalu spawn ulang `osk.exe` — dikonfirmasi
    SHA256 + IMPHASH identik sama instance `osk.exe` sebelumnya, jadi ini file yang sama
    melanjutkan chain lewat parent baru (T1036.005, T1036.009 — break process tree
    lewat `explorer.exe` buat ngaburin lineage asli). Detail di `timeline.md` bagian

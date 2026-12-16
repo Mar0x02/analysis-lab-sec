@@ -239,7 +239,19 @@ index="botsv1" sourcetype=XmlWinEventLog User="WAYNECORPINC\bob.smith" EventID=1
 Hasil: SHA256 dan IMPHASH **identik** di kedua PID — file yang sama, bukan payload
 stage baru.
 
-Pivot ketiga: cek `EventCode=7` (Sysmon ImageLoaded) buat `AdapterTroubleshooter.exe`,
+Pivot ketiga: cross-check hash `AdapterTroubleshooter.exe` sendiri ke VirusTotal.
+
+**[SS24b] VirusTotal `9c971704...6bfab2` — `AdapterTroubleshooter.exe` benign, 0/60**
+![virustotal adaptertroubleshooter benign](../assets/botsv1-virustotal-9c971704-adaptertroubleshooter-benign.png)
+
+Hasil: SHA256 `9c971704f26c030424cd5719882df104c11219f38084c7683ba18fa9b36bfab2` — VT
+**0/60 detection**, "File distributed by Microsoft and Computernewb.com", tag
+`known-distributor`/`trusted`. Code insight: genuine Microsoft Windows Adapter
+Troubleshooter, gak ada malicious behavior di decompiled code-nya. Jadi biner ini
+**bukan payload jahat** — murni biner legit yang dimanfaatin sebagai wadah.
+
+Pivot keempat: kalau biner-nya sendiri bersih, berarti kecurigaan pindah ke apa yang
+dia load. Cek `EventCode=7` (Sysmon ImageLoaded) buat `AdapterTroubleshooter.exe`,
 lihat DLL apa aja yang dia load dan status sign-nya.
 
 ```
@@ -249,7 +261,7 @@ index="botsv1" sourcetype="XmlWinEventLog" EventCode=7
 | sort _time
 ```
 
-**[SS24b] EventCode 7 — `AdapterTroubleshooter.exe` load `d3d9.dll` unsigned**
+**[SS24c] EventCode 7 — `AdapterTroubleshooter.exe` load `d3d9.dll` unsigned**
 ![adaptertroubleshooter d3d9 sideload](../assets/botsv1-eventcode7-adaptertroubleshooter-d3d9-sideload.png)
 
 Hasil: 29 event ImageLoaded buat `AdapterTroubleshooter.exe`. Hampir semua DLL
@@ -263,10 +275,11 @@ masquerade).
 **Kesimpulan:** gak ada bukti process hollowing beneran (gak ada EventID 8/10 atau
 memory operation lain di dataset ini yang nunjukin code injection ke `explorer.exe`).
 Yang kebukti: `explorer.exe` dipakai **short-lived** (~21 detik) buat jadi parent
-`AdapterTroubleshooter.exe` — biner ini direplikasi ke folder masquerade sebagai
-preparation sebelum tindakan Cerber, dan begitu dieksekusi dia me-load `d3d9.dll` yang
-ditanam di folder yang sama (unsigned) alih-alih DLL sistem asli — pola **DLL
-Side-Loading (T1574.002)**, dikonfirmasi lewat EventCode=7 di atas.
+`AdapterTroubleshooter.exe` (biner **benign**, VT 0/60, genuine Microsoft) — biner ini
+direplikasi ke folder masquerade sebagai preparation sebelum tindakan Cerber, dan
+begitu dieksekusi dia me-load `d3d9.dll` yang ditanam di folder yang sama (unsigned)
+alih-alih DLL sistem asli — pola **DLL Side-Loading (T1574.002)**: biner legit
+dipakai sebagai wadah, dikonfirmasi lewat VT (SS24b) + EventCode=7 (SS24c) di atas.
 `AdapterTroubleshooter.exe` lalu spawn ulang `osk.exe` (file sama, hash match) — abis
 itu baik `explorer.exe` maupun `osk.exe` pemanggilnya langsung di-terminate. Ini pola
 **break process tree** (T1036.009): nyisipin proses yang keliatan legit (`explorer.exe`)
