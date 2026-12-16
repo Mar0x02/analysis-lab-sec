@@ -250,8 +250,69 @@ keliatan legit (`explorer.exe`) di tengah lineage biar rantai parent-child aslin
 T1055 (dugaan dari pola behavior) + T1036.005 + T1036.009, **bukan** T1055.012
 (Process Hollowing) yang butuh bukti memory injection langsung.
 
+### Investigasi Initial Access (jalur masuk macro)
+
+Pivot awal: `EventCode 4688` (Windows Security log, bukan Sysmon) buat konfirmasi
+ulang detail proses `WINWORD.EXE` buka macro, termasuk field `Creator Process ID`.
+
+**[SS25] EventCode 4688 — `WINWORD.EXE` buka `D:\Miranda_Tate_unveiled.dotm`**
+![eventcode4688 winword](../assets/botsv1-eventid4688-winword-security-process-creation.png)
+
+`Creator Process ID: 0xda8` = PID **3496**. Dicek lebih lanjut: PID 3496 itu
+`explorer.exe`, dan parent-nya `userinit.exe` (PID 3372) — chain logon normal Windows,
+bukan `OUTLOOK.EXE`.
+
+**[SS26] EventID 1 — `explorer.exe` (3496) parent-nya `userinit.exe`, bukan Outlook**
+![explorer parent userinit](../assets/botsv1-eventid1-explorer-parent-userinit-normal-logon.png)
+
+Pivot kedua: `fgt_traffic` (Fortigate) buat host `192.168.250.100` di sekitar jam
+eksekusi (`16:43:12`), cari IP eksternal yang gak biasa.
+
+**[SS27] `fgt_traffic` — semua destination, 3 IP outlier ditandai**
+![fgttraffic destinations](../assets/botsv1-fgttraffic-destinations-page9-raw.png)
+![fgttraffic suspect ips](../assets/botsv1-fgttraffic-suspect-ips-near-macro-exec.png)
+
+| Waktu | Dest IP | Sent/Recv byte | Status |
+|---|---|---|---|
+| 2016-08-10 22:27:47 | `64.4.54.254` | 11973/5237 | Microsoft telemetry (lihat SS28) |
+| 2016-08-24 16:36:31 | `199.117.103.168` | 2018/1583 | Microsoft CRL check (lihat SS29) |
+| 2016-08-24 16:48:26 | `92.222.104.182` | 5501/246441 | Fallback C2 (sudah dikonfirmasi) — tapi 5 menit **setelah** eksekusi, bukan delivery |
+
+**[SS28] `stream:tcp` untuk `64.4.54.254` — SSL cert `*.vortex-win.data.microsoft.com`, VirusTotal 0/92**
+![streamtcp 64.4.54.254](../assets/botsv1-streamtcp-64-4-54-254-ssl-cert-microsoft.png)
+![virustotal 64.4.54.254](../assets/botsv1-virustotal-64-4-54-254-microsoft-clean.png)
+
+**[SS29] `stream:http` untuk `199.117.103.168` — semua request `/pki/crl/products/*.crl`**
+![streamhttp 199.117.103.168](../assets/botsv1-streamhttp-199-117-103-168-crl-microsoft.png)
+
+Pivot ketiga: `stream:smb` buat file `.dotm`/`.docm`/`.doc`, cek apa file masuk lewat
+network share.
+
+```
+index="botsv1" sourcetype="stream:smb"
+| where like(filename, "%.dotm") OR like(filename, "%.docm") OR like(filename, "%.doc")
+| table _time, src_ip, dest_ip, filename, smb_command
+| sort _time
+```
+
+**[SS30] `stream:smb` — 6 event, semua jam 17:06 (setelah eksekusi), file beda, arah beda**
+![streamsmb doc files](../assets/botsv1-streamsmb-doc-files-unrelated-post-exec.png)
+
+Hasil: 6 event, semua `17:06:0x` (23 menit **setelah** macro dieksekusi di `16:43:12`),
+nama file generik (`897384.doc`, `833857.doc`, dst — bukan `Miranda_Tate_unveiled.dotm`),
+dan arahnya `192.168.250.100 → 192.168.250.20` (host korban **mengirim/akses** ke host
+lain, bukan menerima file masuk). **Tidak relevan** sama delivery macro.
+
+**Kesimpulan:** ketiga kandidat IP dari `fgt_traffic` udah di-rule-out (2 Microsoft
+legitimate, 1 fallback C2 yang terjadi setelah eksekusi). Parent chain `WINWORD.EXE`
+nunjukin bukan dibuka langsung dari Outlook. `stream:smb` gak nunjukin file masuk lewat
+network share. Gak ada sourcetype SMTP/email di dataset ini. **Delivery vector initial
+access inconclusive** — dugaan paling masuk akal adalah removable media/USB atau transfer
+fisik lain, tapi gak ada log device/USB yang bisa konfirmasi ini secara langsung.
+Teknik yang dipetakan: **T1204.002 (User Execution: Malicious File)** — berlaku independen
+dari delivery vector spesifiknya.
+
 ## Belum dicek di part 1 ini
 
-- **Jalur masuk file macro** — belum jelas gimana `Miranda_Tate_unveiled.dotm` sampai ke
-  `D:\`. Belum ketemu sourcetype/log yang nunjukin vektor pengiriman awalnya (sempat
-  dikira ada log SMTP, ternyata salah lihat) — masih perlu ditelusuri dari nol.
+Semua item kelar — lihat `README.md` bagian "Initial Access" dan "Investigasi process
+hollowing (dugaan) `explorer.exe`" di atas.

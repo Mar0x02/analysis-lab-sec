@@ -55,7 +55,8 @@ ransomware yang jelas (macro → dropper → payload → inhibit recovery → ra
 Rantai serangan lengkap (proses, timestamp, command line) ada di [`timeline.md`](timeline.md).
 Ringkasnya:
 
-1. `WINWORD.EXE` buka macro template `D:\Miranda_Tate_unveiled.dotm` (T1137.001)
+1. `WINWORD.EXE` buka macro template `D:\Miranda_Tate_unveiled.dotm` (T1137.001,
+   T1204.002 — delivery vector inconclusive, lihat bagian "Initial Access" di bawah)
 2. Macro spawn `cmd.exe` yang nulis array junk-code jadi file `.vbs` di `%APPDATA%`
    (T1059.003, T1027.016), VBS-nya juga pakai sandbox evasion: loop dummy 93.961.822
    iterasi + sleep ~270 detik (T1497.003)
@@ -95,19 +96,51 @@ dirangkum di `scratchpad/artifact-code.md`. Script Python pendukung (statis, **t
 eksekusi/request jaringan nyata**) ada di [`scripts/`](scripts/):
 [`vbs-xor-decode.py`](scripts/vbs-xor-decode.py) (replikasi fungsi decode XOR `A9y`).
 
+## Initial Access (jalur masuk macro)
+
+Metodologi: cari sourcetype traffic eksternal di jam-jam mendekati eksekusi macro
+(`16:43:12`), lalu cross-check tiap kandidat IP mencurigakan satu-satu.
+
+1. **`fgt_traffic`** (Fortigate traffic log, host `192.168.250.100`) di sekitar jam
+   eksekusi — 3 IP outlier ketemu: `64.4.54.254` (8/10, 2 minggu sebelum eksekusi),
+   `199.117.103.168` (7 menit sebelum eksekusi), `92.222.104.182` (5 menit **setelah**
+   eksekusi).
+2. `64.4.54.254` — dicek `stream:tcp`: SSL cert `CN=*.vortex-win.data.microsoft.com`,
+   issuer Microsoft Secure Server CA 2011. VirusTotal: 0/92, AS8075 Microsoft
+   Corporation. **Telemetry Windows biasa, bukan delivery.**
+3. `199.117.103.168` — dicek `stream:http`: semua request `/pki/crl/products/*.crl`
+   (Certificate Revocation List check, standar validasi sertifikat Windows/Office).
+   **Bukan delivery.**
+4. `92.222.104.182` — ini fallback C2 yang udah dikonfirmasi di poin 3 (Temuan) di atas,
+   tapi traffic-nya terjadi **5 menit setelah** macro dibuka, bukan sebelumnya —
+   **bukan vektor pengiriman file**, cuma download payload stage 2.
+5. **Parent chain `WINWORD.EXE`**: `EventCode 4688` (Security log) konfirmasi
+   `WINWORD.EXE` dibuka dengan Creator Process ID `0xda8` (PID 3496) = `explorer.exe`,
+   dan `explorer.exe` (PID 3496) itu sendiri di-spawn dari `userinit.exe` — ini chain
+   **logon normal Windows** (terjadi di setiap interactive logon), **bukan** dibuka
+   langsung dari `OUTLOOK.EXE`. Kalau attachment dibuka langsung dari Outlook,
+   biasanya parent `WINWORD.EXE` adalah `OUTLOOK.EXE`, bukan `explorer.exe`.
+6. **`stream:smb`** untuk file `.dotm`/`.docm`/`.doc` — cuma ketemu 6 event, semua jam
+   `17:06` (23 menit **setelah** macro dieksekusi, bukan sebelumnya), nama file generik
+   (`897384.doc`, dst — bukan `Miranda_Tate_unveiled.dotm`), dan arahnya ke host lain
+   (`192.168.250.20`), bukan menerima file masuk. **Bukan jalur delivery.**
+
+**Kesimpulan:** gak ada bukti network (HTTP/HTTPS/SMB) maupun email (gak ada sourcetype
+SMTP di dataset) yang nunjukin jalur masuk `Miranda_Tate_unveiled.dotm` ke `D:\`.
+Delivery vector **inconclusive** — paling masuk akal lewat media removable/USB atau
+transfer fisik lain yang gak ketangkep sourcetype yang tersedia di dataset ini, tapi
+ini dugaan, bukan dikonfirmasi lewat log device/USB (gak ada EventID yang relevan).
+Teknik yang dipetakan: **T1204.002 (User Execution: Malicious File)** — berlaku
+apapun delivery vector-nya, karena user yang eksekusi langsung filenya.
+
+Detail query + screenshot di `timeline.md` bagian "Investigasi Initial Access".
+
 ## Status part 2
 
-Semua item "belum dikerjakan" di bawah ini udah selesai:
-- **EventID 3 lanjutan** — pivot ke C2 download (poin 3) dan C2 checkin pasca-eksekusi
-  (poin 7) kelar.
-- **Dugaan process hollowing `explorer.exe`** — kelar (poin 5): bukan hollowing
-  (gak ada bukti memory operation di dataset ini), tapi `explorer.exe` dipakai
-  short-lived sebagai parent buat break process tree, dikonfirmasi lewat EventID 1+5.
-
-Sisa buat part 2: **jalur masuk macro** — belum jelas gimana
-`Miranda_Tate_unveiled.dotm` sampai ke `D:\`. Belum ketemu sourcetype/log yang nunjukin
-vektor pengiriman awalnya (sempat dikira ada log SMTP, ternyata salah lihat) — masih
-perlu ditelusuri dari nol.
+Semua item udah selesai: EventID 3 lanjutan (C2 download + checkin pasca-eksekusi),
+dugaan process hollowing `explorer.exe` (ternyata break process tree, bukan hollowing),
+dan jalur masuk macro (inconclusive, lihat di atas). Siap dirangkum jadi writeup final
+di `writeups/` pakai `writeups/TEMPLATE.md`.
 - **Jalur masuk macro** — belum jelas gimana `Miranda_Tate_unveiled.dotm` sampai ke
   `D:\`. Belum ketemu sourcetype/log yang nunjukin vektor pengiriman awalnya (sempat
   dikira ada log SMTP, ternyata salah lihat) — masih perlu ditelusuri dari nol.
