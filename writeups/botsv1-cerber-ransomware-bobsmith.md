@@ -5,7 +5,7 @@
 - **Tool(s):** Splunk Enterprise + Splunk Add-on for Sysmon, Splunk Add-on for Microsoft Windows
 - **ATT&CK technique(s):** T1137.001, T1204.002, T1059.003, T1027.016, T1497.003,
   T1059.005, T1071.001, T1105, T1027, T1008, T1036.005, T1070.004, T1055, T1036.009,
-  T1047, T1490, T1112, T1095, T1491.001
+  T1574.002, T1047, T1490, T1112, T1095, T1491.001
 
 ## Scenario
 
@@ -126,7 +126,7 @@ proxy/intranet-zone.
 > resilience Cerber (checkin tersebar biar susah diblokir semua), bukan niat Network
 > DoS — signature Suricata-nya sendiri bilang "Checkin", bukan flood.
 
-### 4. Dugaan process hollowing `explorer.exe` — diverifikasi, ternyata bukan
+### 4. Dugaan process hollowing `explorer.exe` — diverifikasi, ternyata break process tree + DLL side-loading
 
 `osk.exe` sempat spawn `explorer.exe` (16:49:01), yang kemudian jadi parent
 `AdapterTroubleshooter.exe`, yang lalu spawn ulang `osk.exe`. Pola nama (`explorer.exe`
@@ -156,11 +156,33 @@ index="botsv1" sourcetype=XmlWinEventLog User="WAYNECORPINC\bob.smith" EventID=1
 
 ![osk hash imphash match](../splunk/botsv1/assets/botsv1-eventid1-osk-hash-imphash-match.png)
 
-SHA256 dan IMPHASH **identik** — file yang sama, bukan payload stage baru. **Kesimpulan:
-bukan process hollowing** (tidak ada bukti memory injection — EventID 8/10 — di dataset
-ini), melainkan **break process tree** (T1036.009): `explorer.exe` disisipkan
-short-lived di tengah lineage supaya rantai parent-child asli (payload → payload)
-terputus dan lebih sulit ditelusuri analis.
+SHA256 dan IMPHASH **identik** — file yang sama, bukan payload stage baru.
+
+Cek tambahan: `AdapterTroubleshooter.exe` ini direplikasi ke folder masquerade
+(`C:\Windows\SysWOW64\QqJXZrBKCk72XzRgZs\`) sebagai preparation sebelum tindakan
+Cerber. DLL apa aja yang dia load (`EventCode=7`, Sysmon ImageLoaded):
+
+```
+index="botsv1" sourcetype="XmlWinEventLog" EventCode=7
+| where Image LIKE "%AdapterTroubleshooter.exe%"
+| table _time, Image, ImageLoaded, Signed, Signature
+| sort _time
+```
+
+![adaptertroubleshooter d3d9 sideload](../splunk/botsv1/assets/botsv1-eventcode7-adaptertroubleshooter-d3d9-sideload.png)
+
+Dari 29 DLL yang di-load, hampir semua `Signed=true, Signature=Microsoft Windows` —
+normal. Satu baris beda: `d3d9.dll`, di-load dari folder masquerade yang sama,
+**`Signed=false`** — DLL planted, bukan DLL sistem asli (`d3d9.dll` resmi ada di
+`System32`/`SysWOW64` langsung, bukan di folder GUID-random). Ini pola **DLL
+Side-Loading (T1574.002)**.
+
+**Kesimpulan: bukan process hollowing** (tidak ada bukti memory injection — EventID
+8/10 — di dataset ini), melainkan dua teknik lain yang terbukti: **break process tree**
+(T1036.009) — `explorer.exe` disisipkan short-lived di tengah lineage supaya rantai
+parent-child asli (payload → payload) terputus dan lebih sulit ditelusuri analis — dan
+**DLL side-loading** (T1574.002) — `AdapterTroubleshooter.exe` dipakai sebagai wadah
+legit-looking buat load `d3d9.dll` yang ditanam, sebelum spawn ulang `osk.exe`.
 
 ### 5. Initial access — jalur masuk macro
 
@@ -222,7 +244,7 @@ vektor spesifiknya: **T1204.002 (User Execution: Malicious File)**.
 - Dropper VBS: `%APPDATA%\20429.vbs`
 - Payload stage 1: `%APPDATA%\121214.tmp` — SHA256 `37397F8D8E4B3731749094D7B7CD2CF56CACB12DD69E0131F07DD78DFF6F262B` (VT 55/69, Cerber/Fimal/Cbpk)
 - Payload stage 2 (masquerade): `%APPDATA%\{35ACA89F-933F-6A5D-2776-A3589FB99832}\osk.exe` — hash sama persis, IMPHASH `E160EF8E55BB9D162DA4E266AFD9EEF3`
-- Folder masquerade: `C:\Windows\SysWOW64\QqJXZrBKCk72XzRgZs\` (berisi `AdapterTroubleshooter.exe`)
+- Folder masquerade: `C:\Windows\SysWOW64\QqJXZrBKCk72XzRgZs\` (berisi `AdapterTroubleshooter.exe` + planted `d3d9.dll` unsigned)
 - Ransom note: `Desktop\# DECRYPT MY FILES #.{txt,vbs}`
 - C2 download: `solidaritedeproximite.org` (`37.187.37.150`, primary, 404) → `92.222.104.182` (fallback, berhasil)
 - C2 checkin pasca-eksekusi: `85.93.0.0/16:6892/udp` (ratusan IP, 48.197 event)
@@ -279,6 +301,6 @@ vektor spesifiknya: **T1204.002 (User Execution: Malicious File)**.
 
 - Dataset: [github.com/splunk/botsv1](https://github.com/splunk/botsv1)
 - VirusTotal: [`37397f8d...f262b`](https://www.virustotal.com/gui/file/37397f8d8e4b3731749094d7b7cd2cf56cacb12dd69e0131f07dd78dff6f262b) (chkdsk.exe, Cerber/Fimal/Cbpk, 55/69)
-- MITRE ATT&CK: [T1137.001](https://attack.mitre.org/techniques/T1137/001/), [T1204.002](https://attack.mitre.org/techniques/T1204/002/), [T1071.001](https://attack.mitre.org/techniques/T1071/001/), [T1008](https://attack.mitre.org/techniques/T1008/), [T1036.009](https://attack.mitre.org/techniques/T1036/009/), [T1490](https://attack.mitre.org/techniques/T1490/), [T1112](https://attack.mitre.org/techniques/T1112/), [T1095](https://attack.mitre.org/techniques/T1095/)
+- MITRE ATT&CK: [T1137.001](https://attack.mitre.org/techniques/T1137/001/), [T1204.002](https://attack.mitre.org/techniques/T1204/002/), [T1071.001](https://attack.mitre.org/techniques/T1071/001/), [T1008](https://attack.mitre.org/techniques/T1008/), [T1036.009](https://attack.mitre.org/techniques/T1036/009/), [T1574.002](https://attack.mitre.org/techniques/T1574/002/), [T1490](https://attack.mitre.org/techniques/T1490/), [T1112](https://attack.mitre.org/techniques/T1112/), [T1095](https://attack.mitre.org/techniques/T1095/)
 - Catatan kerja lengkap (semua query, 30 screenshot, deobfuscation payload VBS):
   [`splunk/botsv1/analysis/`](../splunk/botsv1/analysis/)

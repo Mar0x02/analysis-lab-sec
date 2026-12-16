@@ -24,7 +24,7 @@ rantai serangan. Ditinggal di tabel biar jelas kenapa di-exclude, bukan dihapus 
 | 2016-08-24 16:48:41 | 3836 / 3828 | `osk.exe` | `"...\AppData\Roaming\{35ACA89F-933F-6A5D-2776-A3589FB99832}\osk.exe"` | T1036.005 | Payload pindah nama jadi `osk.exe` (meniru Accessibility On-Screen Keyboard) di folder GUID random |
 | 2016-08-24 16:48:50 | 2588 / 3836 | `osk.exe` | sama seperti di atas | — | Re-spawn dirinya sendiri |
 | 2016-08-24 16:49:01 | 3872 / 2588 | `explorer.exe` (SysWOW64) | `"C:\Windows\SysWOW64\explorer.exe"` | T1055 (dugaan, bukan hollowing terkonfirmasi) | Payload panggil `explorer.exe` sebagai parent short-lived (hidup ~21 detik). Lihat "Investigasi process hollowing (dugaan) `explorer.exe`" |
-| 2016-08-24 16:49:03 | 3904 & 1684 / 3872 | `AdapterTroubleshooter.exe` | `"C:\Windows\SysWOW64\QqJXZrBKCk72XzRgZs\AdapterTroubleshooter.exe"` | T1036.005 | Dua proses nama troubleshooting palsu, folder nama acak, child dari `explorer.exe` selagi masih hidup |
+| 2016-08-24 16:49:03 | 3904 & 1684 / 3872 | `AdapterTroubleshooter.exe` | `"C:\Windows\SysWOW64\QqJXZrBKCk72XzRgZs\AdapterTroubleshooter.exe"` | T1036.005, T1574.002 | Dua proses nama troubleshooting palsu, folder nama acak, child dari `explorer.exe` selagi masih hidup. Load `d3d9.dll` unsigned dari folder yang sama (EventCode=7) — DLL Side-Loading |
 | 2016-08-24 16:49:03 | 3780 / 3904 | `osk.exe` | sama seperti di atas | T1036.005, T1036.009 | `osk.exe` muncul lagi dari `AdapterTroubleshooter.exe` — **hash SHA256+IMPHASH identik** sama instance `osk.exe` PID 3836 sebelumnya (file sama, bukan payload baru). Pola ini putus rantai parent-child lewat `explorer.exe` buat ngaburin lineage asli |
 | 2016-08-24 16:49:11 | 3588 / 3780 | `osk.exe` | sama seperti di atas | — | Re-spawn lagi |
 | 2016-08-24 16:49:22 | 3872 | `explorer.exe` (SysWOW64) | **EventID 5 (Process Terminate)** | T1055 (dugaan) | `explorer.exe` mati ~21 detik setelah dibuat — terlalu singkat buat shell desktop normal, konsisten sama "dipakai sesaat lalu dibuang" |
@@ -239,16 +239,42 @@ index="botsv1" sourcetype=XmlWinEventLog User="WAYNECORPINC\bob.smith" EventID=1
 Hasil: SHA256 dan IMPHASH **identik** di kedua PID — file yang sama, bukan payload
 stage baru.
 
+Pivot ketiga: cek `EventCode=7` (Sysmon ImageLoaded) buat `AdapterTroubleshooter.exe`,
+lihat DLL apa aja yang dia load dan status sign-nya.
+
+```
+index="botsv1" sourcetype="XmlWinEventLog" EventCode=7
+| where Image LIKE "%AdapterTroubleshooter.exe%"
+| table _time, Image, ImageLoaded, Signed, Signature
+| sort _time
+```
+
+**[SS24b] EventCode 7 — `AdapterTroubleshooter.exe` load `d3d9.dll` unsigned**
+![adaptertroubleshooter d3d9 sideload](../assets/botsv1-eventcode7-adaptertroubleshooter-d3d9-sideload.png)
+
+Hasil: 29 event ImageLoaded buat `AdapterTroubleshooter.exe`. Hampir semua DLL
+(`apphelp.dll`, `mctf.dll`, `imm32.dll`, `cryptbase.dll`, dst) `Signed=true, Signature=
+Microsoft Windows` — normal. Tapi satu baris beda: `d3d9.dll`, di-load dari folder yang
+sama persis (`C:\Windows\SysWOW64\QqJXZrBKCk72XzRgZs\`), **`Signed=false`** — gak ada
+signature sama sekali. Ini DLL planted, bukan DLL sistem asli (`d3d9.dll` resmi ada di
+`C:\Windows\System32\` atau `SysWOW64` langsung, bukan di folder GUID-random hasil
+masquerade).
+
 **Kesimpulan:** gak ada bukti process hollowing beneran (gak ada EventID 8/10 atau
 memory operation lain di dataset ini yang nunjukin code injection ke `explorer.exe`).
 Yang kebukti: `explorer.exe` dipakai **short-lived** (~21 detik) buat jadi parent
-`AdapterTroubleshooter.exe`, yang kemudian spawn ulang `osk.exe` (file sama, hash
-match) — abis itu baik `explorer.exe` maupun `osk.exe` pemanggilnya langsung
-di-terminate. Ini pola **break process tree** (T1036.009): nyisipin proses yang
-keliatan legit (`explorer.exe`) di tengah lineage biar rantai parent-child aslinya
-(payload → payload) putus dan lebih susah ditelusuri analis. Dipetakan sebagai
-T1055 (dugaan dari pola behavior) + T1036.005 + T1036.009, **bukan** T1055.012
-(Process Hollowing) yang butuh bukti memory injection langsung.
+`AdapterTroubleshooter.exe` — biner ini direplikasi ke folder masquerade sebagai
+preparation sebelum tindakan Cerber, dan begitu dieksekusi dia me-load `d3d9.dll` yang
+ditanam di folder yang sama (unsigned) alih-alih DLL sistem asli — pola **DLL
+Side-Loading (T1574.002)**, dikonfirmasi lewat EventCode=7 di atas.
+`AdapterTroubleshooter.exe` lalu spawn ulang `osk.exe` (file sama, hash match) — abis
+itu baik `explorer.exe` maupun `osk.exe` pemanggilnya langsung di-terminate. Ini pola
+**break process tree** (T1036.009): nyisipin proses yang keliatan legit (`explorer.exe`)
+di tengah lineage biar rantai parent-child aslinya (payload → payload) putus dan lebih
+susah ditelusuri analis. Dipetakan sebagai T1055 (dugaan dari pola behavior) +
+T1036.005 + T1036.009 + **T1574.002** (DLL Side-Loading, dikonfirmasi lewat
+EventCode=7), **bukan** T1055.012 (Process Hollowing) yang butuh bukti memory
+injection langsung.
 
 ### Investigasi Initial Access (jalur masuk macro)
 
