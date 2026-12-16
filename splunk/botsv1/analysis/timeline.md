@@ -23,14 +23,18 @@ rantai serangan. Ditinggal di tabel biar jelas kenapa di-exclude, bukan dihapus 
 | 2016-08-24 16:48:41 | 1280 / 3828 | `cmd.exe` (SysWOW64) | `taskkill /t /f /im "121214.tmp" & ping -n 1 127.0.0.1 & del "...121214.tmp"` | T1070.004 | Bunuh proses asli + hapus file `.tmp` — pola umum "jalan lalu hapus jejak" |
 | 2016-08-24 16:48:41 | 3836 / 3828 | `osk.exe` | `"...\AppData\Roaming\{35ACA89F-933F-6A5D-2776-A3589FB99832}\osk.exe"` | T1036.005 | Payload pindah nama jadi `osk.exe` (meniru Accessibility On-Screen Keyboard) di folder GUID random |
 | 2016-08-24 16:48:50 | 2588 / 3836 | `osk.exe` | sama seperti di atas | — | Re-spawn dirinya sendiri |
-| 2016-08-24 16:49:01 | 3872 / 2588 | `explorer.exe` (SysWOW64) | `"C:\Windows\SysWOW64\explorer.exe"` | T1055.012 (dugaan) | Payload panggil `explorer.exe` — **belum ada bukti kuat process hollowing**, cuma dugaan dari pola nama+urutan, perlu dikonfirmasi image/memory analysis |
-| 2016-08-24 16:49:03 | 3904 & 1684 / 3872 | `AdapterTroubleshooter.exe` | `"C:\Windows\SysWOW64\QqJXZrBKCk72XzRgZs\AdapterTroubleshooter.exe"` | T1036.005 | Dua proses nama troubleshooting palsu, folder nama acak |
-| 2016-08-24 16:49:03 | 3780 / 3904 | `osk.exe` | sama seperti di atas | T1036.005, T1036.009 | `osk.exe` muncul lagi dari `AdapterTroubleshooter.exe` — pola putus rantai parent-child buat ngaburin lineage |
+| 2016-08-24 16:49:01 | 3872 / 2588 | `explorer.exe` (SysWOW64) | `"C:\Windows\SysWOW64\explorer.exe"` | T1055 (dugaan, bukan hollowing terkonfirmasi) | Payload panggil `explorer.exe` sebagai parent short-lived (hidup ~21 detik). Lihat "Investigasi process hollowing (dugaan) `explorer.exe`" |
+| 2016-08-24 16:49:03 | 3904 & 1684 / 3872 | `AdapterTroubleshooter.exe` | `"C:\Windows\SysWOW64\QqJXZrBKCk72XzRgZs\AdapterTroubleshooter.exe"` | T1036.005 | Dua proses nama troubleshooting palsu, folder nama acak, child dari `explorer.exe` selagi masih hidup |
+| 2016-08-24 16:49:03 | 3780 / 3904 | `osk.exe` | sama seperti di atas | T1036.005, T1036.009 | `osk.exe` muncul lagi dari `AdapterTroubleshooter.exe` — **hash SHA256+IMPHASH identik** sama instance `osk.exe` PID 3836 sebelumnya (file sama, bukan payload baru). Pola ini putus rantai parent-child lewat `explorer.exe` buat ngaburin lineage asli |
 | 2016-08-24 16:49:11 | 3588 / 3780 | `osk.exe` | sama seperti di atas | — | Re-spawn lagi |
+| 2016-08-24 16:49:22 | 3872 | `explorer.exe` (SysWOW64) | **EventID 5 (Process Terminate)** | T1055 (dugaan) | `explorer.exe` mati ~21 detik setelah dibuat — terlalu singkat buat shell desktop normal, konsisten sama "dipakai sesaat lalu dibuang" |
+| 2016-08-24 16:49:23 | 2588 | `osk.exe` | **EventID 5 (Process Terminate)** | — | Parent (`osk.exe` yang manggil `explorer.exe`) ikut mati 1 detik setelahnya |
 | 2016-08-24 16:49:23 | 1100 / 3588 | `WMIC.exe` | `wmic.exe shadowcopy delete` | T1047, T1490 | Hapus shadow copy lewat WMI — ciri khas ransomware [[SS7]](#screenshot-bukti) |
 | 2016-08-24 16:49:23 | 3508 / 3588 | `vssadmin.exe` | `vssadmin.exe delete shadows /all /quiet` | T1490 | Hapus shadow copy (cara kedua, redundan sama WMIC) |
 | 2016-08-24 16:49:24 | 3872 / 3588 | `bcdedit.exe` | `/set {default} bootstatuspolicy ignoreallfailures` | T1490 | Paksa boot normal walau ada error |
 | 2016-08-24 16:49:24 | 2020 / 3588 | `bcdedit.exe` | `/set {default} recoveryenabled no` | T1490 | Matikan Windows Recovery Environment |
+| 2016-08-24 16:49:23 | `osk.exe` | — | `SetValue`/`DeleteKey` di `...\Internet Settings\ZoneMap\{autodetect,intranetname,proxybypass,...}` | T1112 | Hapus exclusion proxy/intranet zone — bikin traffic keluar `osk.exe` nggak kena filter proxy. Lihat "Investigasi C2 checkin pasca-eksekusi" |
+| 2016-08-24 16:49:27 – 17:15:31 | `osk.exe` (PID 3588) | — | UDP ke ratusan IP di `85.93.0.0/16`, port `6892` — 48.197 event | T1095 | **C2 checkin Cerber pasca-eksekusi.** Dikonfirmasi 3 sumber independen: EventID 3 (`DestinationIp`/`DestinationPort`), Fortigate `fgt_utm` (`app="Cerber.Botnet"`, `apprisk=critical`), Suricata (`ETPRO TROJAN Ransomware/Cerber Checkin 2`, `action=allowed`). Traffic berhenti 2 detik setelah `osk.exe` di-`taskkill` (baris di bawah), menguatkan atribusi ke proses ini |
 | ~~2016-08-24 16:56:47–54~~ | — | ~~`rundll32.exe`, `iexplore.exe`~~ | ~~buka PDF `013366.pdf`, lanjut IE~~ | — | **False Positif** — bob.smith buka file PDF kerjaan sendiri, bukan bagian rantai ransomware |
 | 2016-08-24 17:15:11 | 1936 / 3588 | `notepad.exe` | `NOTEPAD.EXE "...\Desktop\# DECRYPT MY FILES #.txt"` | T1491.001 | Ransom note ditampilkan ke user [[SS8]](#screenshot-bukti) |
 | 2016-08-24 17:15:12 | 4324 / 3588 | `wscript.exe` | `WScript.exe "...\Desktop\# DECRYPT MY FILES #.vbs"` | T1491.001 | Versi VBS dari ransom note, sama isinya |
@@ -53,6 +57,19 @@ rantai serangan. Ditinggal di tabel biar jelas kenapa di-exclude, bukan dihapus 
   Content (berhasil)**, `Range: bytes=9673-`, `Content-Type: image/jpeg`. Polyglot JPEG,
   payload exe asli ada di offset 9673 di dalam file jpg.
 - **Path masquerade lain dari kode (belum dicocokin ke process tree):** `C:\Users\<user>\AppData\Roaming\3434`
+- **C2 checkin pasca-eksekusi:** UDP port `6892` ke range `85.93.0.0/16` (contoh:
+  `85.93.3.244`–`85.93.3.251`, `85.93.20.224`), 48.197 event, 16:49:27–17:15:31.
+  Fortigate app-ctrl: `app="Cerber.Botnet"`. Suricata: `ETPRO TROJAN Ransomware/Cerber
+  Checkin 2` (sid 2816763), `action=allowed`.
+- **Registry ZoneMap dihapus/diubah oleh `osk.exe` (16:49:23):** kunci
+  `HKU\<SID>\...\Internet Settings\ZoneMap\autodetect` (SetValue),
+  `HKLM\...\ZoneMap\intranetname` dan `...\ZoneMap\proxybypass` (DeleteKey), dkk —
+  detail lengkap di `scratchpad/Registry-Ransomware.json` (83 event).
+- **Hash `osk.exe` konsisten di seluruh re-eksekusi:** SHA256
+  `...4D7B7CD2CF56CACB12DD69E0131F07DD78DFF6F262B`, IMPHASH
+  `E160EF8E55BB9D162DA4E266AFD9EEF3` — sama persis antara PID 3836 (sebelum
+  `explorer.exe`) dan PID 3780 (setelah `AdapterTroubleshooter.exe`). Konfirmasi file
+  yang sama melanjutkan chain, bukan payload stage baru.
 
 ## Screenshot bukti
 
@@ -132,14 +149,109 @@ ditelusuri lebih dalam lewat `stream:http` dan `suricata` buat lihat isi request
 **[SS19] `suricata` eve.json konfirmasi fallback C2 (`92.222.104.182`) — `206 Partial Content`, `image/jpeg`**
 ![suricata fallback 206](../assets/botsv1-suricata-fallback-c2-206-success.png)
 
+### Investigasi C2 checkin pasca-eksekusi
+
+Pivot dari dugaan awal: prefix `85.93.x.x` yang di part 1 dibuang sebagai "noise subnet
+kantor" ternyata adalah C2 checkin `osk.exe` pasca-eksekusi, bukan proxy client. Ketemu
+pas re-cek `EventID=3` tanpa filter buang prefix itu — `ProcessId` yang connect ternyata
+`osk.exe`, bukan proses proxy/browser.
+
+Query EventID 3, filter per PID `osk.exe`:
+```
+index="botsv1" sourcetype=XmlWinEventLog EventID=3 ProcessId=3588
+| table _time, Image, User, DestinationIp, DestinationPort
+| sort by _time asc
+```
+→ 48.197 event, `85.93.3.251` → `85.93.3.244` → dst (port 6892), mulai `16:49:27`.
+
+**[SS20] EventID 3 — `osk.exe` ke range `85.93.3.x:6892`**
+![eventid3 osk ke 85.93.x](../assets/botsv1-eventid3-osk-c2-checkin-85-93-range.png)
+
+Silang-cek Fortigate app-control buat salah satu IP di range yang sama (`85.93.20.224`):
+```
+index="botsv1" sourcetype=fgt_utm srcip="192.168.250.100" dstip="85.93.20.224"
+```
+→ `app="Cerber.Botnet"`, `apprisk=critical`.
+
+**[SS21] Fortigate `fgt_utm` — `app="Cerber.Botnet"`**
+![fgt_utm cerber botnet](../assets/botsv1-fgtutm-cerber-botnet-app-ctrl.png)
+
+Silang-cek ketiga, Suricata untuk seluruh `85.93.0.0/16`:
+```
+index="botsv1" sourcetype=suricata | where like(dest_ip, "%85.93%")
+```
+→ `signature: ETPRO TROJAN Ransomware/Cerber Checkin 2` (sid 2816763), `action=allowed`.
+
+**[SS22] Suricata — signature Cerber Checkin, `action=allowed`**
+![suricata cerber checkin](../assets/botsv1-suricata-cerber-checkin-signature.png)
+
+Korelasi waktu: traffic ini berakhir `17:15:31`, yaitu **2 detik setelah** command
+`taskkill /t /f /im "osk.exe"` jalan (`17:15:29`, baris tabel di atas) — flood berhenti
+begitu proses yang mengirimnya dibunuh, menguatkan atribusi langsung ke `osk.exe`
+(bukan proses lain yang kebetulan sewaktu).
+
+Registry (`scratchpad/Registry-Ransomware.json`): `osk.exe` juga `SetValue`/`DeleteKey`
+beberapa key `Internet Settings\ZoneMap` 4 detik sebelum traffic ini mulai (`16:49:23`) —
+menghapus pengecualian proxy/intranet zone, kemungkinan supaya traffic keluarnya nggak
+kefilter oleh proxy settings yang ada.
+
+> Catatan MITRE: signature Suricata nyebut "**Checkin**", bukan flood/DoS — jadi di sini
+> dipetakan sebagai C2 (T1095, non-HTTP/raw UDP) + T1112 (registry), **bukan** T1498
+> (Network DoS). Pola broadcast ke banyak IP sequential dalam satu /16 ini kemungkinan
+> teknik resilience Cerber (checkin ke banyak IP biar nggak gampang diblokir), bukan
+> niat DoS ke pihak lain.
+
+### Investigasi process hollowing (dugaan) `explorer.exe`
+
+Pivot: cek `EventID=1` (create) + `EventID=5` (terminate) buat PID `osk.exe` (2588) dan
+`explorer.exe` (3872) yang dia panggil, biar keliatan kapan masing-masing proses mati.
+
+```
+index="botsv1" sourcetype="XmlWinEventLog" (EventCode=1 OR EventCode=5)
+| where ProcessId=2588 OR ProcessId=3872
+| table _time, EventCode, ProcessId, Image, ParentImage, ParentProcessId
+| sort _time
+```
+
+**[SS23] EventID 1+5 — create & terminate `explorer.exe` (3872) dan `osk.exe` (2588)**
+![eventid1 5 explorer osk terminate](../assets/botsv1-eventid1and5-explorer-osk-terminate.png)
+
+Hasil: `explorer.exe` (3872) dibuat `16:49:01`, **terminate `16:49:22`** (~21 detik
+hidup) — terlalu singkat buat proses shell desktop normal. 1 detik setelahnya,
+`osk.exe` (2588, parent yang manggil `explorer.exe`) **juga terminate** (`16:49:23`).
+Catatan: PID `3872` di-reuse Windows 3x total di dataset ini (noise `cmd.exe`/`w3wp.exe`
+tanggal lain, lalu `explorer.exe`, lalu `bcdedit.exe` jam `16:49:24`) — bukan 1 proses
+yang sama, cuma kebetulan nomor PID dipakai ulang.
+
+Pivot kedua: bandingkan hash `osk.exe` sebelum (`PID 3836`, sebelum `explorer.exe`
+muncul) dan sesudah (`PID 3780`, child dari `AdapterTroubleshooter.exe`):
+
+```
+index="botsv1" sourcetype=XmlWinEventLog User="WAYNECORPINC\bob.smith" EventID=1
+(ProcessId=3836 OR ProcessId=3780)
+| table _time, Hashes, ProcessID, ProcessId, ParentProcessId, EventID, Image,
+  CommandLine, ParentImage, ParentCommandLine
+```
+
+**[SS24] Hash `osk.exe` identik — PID 3836 vs PID 3780**
+![osk hash imphash match](../assets/botsv1-eventid1-osk-hash-imphash-match.png)
+
+Hasil: SHA256 dan IMPHASH **identik** di kedua PID — file yang sama, bukan payload
+stage baru.
+
+**Kesimpulan:** gak ada bukti process hollowing beneran (gak ada EventID 8/10 atau
+memory operation lain di dataset ini yang nunjukin code injection ke `explorer.exe`).
+Yang kebukti: `explorer.exe` dipakai **short-lived** (~21 detik) buat jadi parent
+`AdapterTroubleshooter.exe`, yang kemudian spawn ulang `osk.exe` (file sama, hash
+match) — abis itu baik `explorer.exe` maupun `osk.exe` pemanggilnya langsung
+di-terminate. Ini pola **break process tree** (T1036.009): nyisipin proses yang
+keliatan legit (`explorer.exe`) di tengah lineage biar rantai parent-child aslinya
+(payload → payload) putus dan lebih susah ditelusuri analis. Dipetakan sebagai
+T1055 (dugaan dari pola behavior) + T1036.005 + T1036.009, **bukan** T1055.012
+(Process Hollowing) yang butuh bukti memory injection langsung.
+
 ## Belum dicek di part 1 ini
 
-- **EventID 3 (network)** — pivot ke C2 udah selesai sebagian: konfirmasi primary C2 gagal
-  (`solidaritedeproximite.org` → `37.187.37.150`, 404) dan fallback berhasil
-  (`92.222.104.182`, 206 Partial Content) lewat `stream:http` + `suricata`. **Belum dicek:**
-  C2 callback lain setelah payload jalan (dari `121214.tmp`/`osk.exe`), dan
-  konfirmasi/bantah dugaan process hollowing di `explorer.exe` (16:49:01) — belum ada
-  bukti network buat ini.
 - **Jalur masuk file macro** — belum jelas gimana `Miranda_Tate_unveiled.dotm` sampai ke
   `D:\`. Belum ketemu sourcetype/log yang nunjukin vektor pengiriman awalnya (sempat
   dikira ada log SMTP, ternyata salah lihat) — masih perlu ditelusuri dari nol.
