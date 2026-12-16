@@ -201,8 +201,16 @@ index="botsv1" sourcetype="stream:smb"
 
 ![streamsmb doc files](../splunk/botsv1/assets/botsv1-streamsmb-doc-files-unrelated-post-exec.png)
 
+**d. Gap telemetry** — EventID yang idealnya nangkep momen file `.dotm` masuk ke disk
+adalah Sysmon EventID 11 (FileCreate) atau EventID 15 (FileCreateStreamHash, nangkep
+Zone.Identifier/MOTW untuk file hasil download browser/email). Keduanya **tidak ada**
+di `sourcetype=XmlWinEventLog` pada dataset ini. Alternatifnya, `EventCode=4663`
+(Security, object access) ada (53 event), tapi semua mulai `17:00` — 17 menit setelah
+macro dieksekusi (`16:43:12`), jadi noise dari fase ransomware, bukan bukti delivery.
+
 **Kesimpulan:** delivery vector **inconclusive**. Semua jalur network (HTTP/HTTPS/SMB)
-dan email ter-rule-out dari data yang tersedia; dugaan paling masuk akal adalah
+dan email ter-rule-out dari data yang tersedia; EventID yang paling relevan buat
+konfirmasi (Sysmon 11/15) tidak tersedia di dataset. Dugaan paling masuk akal adalah
 removable media (USB) atau transfer fisik lain, tapi tidak ada log device/USB untuk
 mengonfirmasi ini secara langsung. Teknik yang tetap bisa dipetakan terlepas dari
 vektor spesifiknya: **T1204.002 (User Execution: Malicious File)**.
@@ -260,6 +268,12 @@ vektor spesifiknya: **T1204.002 (User Execution: Malicious File)**.
 - **Shadow copy deletion** (`vssadmin delete shadows`, `wmic shadowcopy delete`)
   dibarengi `bcdedit recoveryenabled no` dalam window waktu pendek — kombinasi ini
   nyaris selalu ransomware, signal paling reliable di seluruh chain ini.
+- **Logging gap**: dataset ini tidak punya Sysmon EventID 11 (FileCreate)/15
+  (FileCreateStreamHash) — tanpa keduanya, initial-access/delivery vector untuk file
+  dari luar (download browser, attachment email, USB) nyaris mustahil dikonfirmasi
+  langsung; `EventCode=4663` (Security object access) saja tidak cukup granular untuk
+  menggantikan peran ini. Rekomendasi: pastikan Sysmon config (mis. `sysmon-config`
+  dari SwiftOnSecurity) meng-enable EventID 11/15 di endpoint produksi.
 
 ## References
 

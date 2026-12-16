@@ -303,12 +303,37 @@ nama file generik (`897384.doc`, `833857.doc`, dst — bukan `Miranda_Tate_unvei
 dan arahnya `192.168.250.100 → 192.168.250.20` (host korban **mengirim/akses** ke host
 lain, bukan menerima file masuk). **Tidak relevan** sama delivery macro.
 
+Pivot keempat: cek gap telemetry — EventID mana yang seharusnya nangkep momen file
+`.dotm` dibuat/masuk ke disk.
+
+```
+index="botsv1" sourcetype="XmlWinEventLog" (EventID=11 OR EventID=15)
+```
+
+Hasil: **nihil** — EventID 11 (FileCreate) dan EventID 15 (FileCreateStreamHash, yang
+nangkep Zone.Identifier/MOTW buat file hasil download browser atau attachment email)
+gak tersedia sama sekali di `sourcetype=XmlWinEventLog` pada dataset ini (Sysmon
+konfigurasinya gak logging event ini).
+
+```
+index="botsv1" sourcetype="WinEventLog:Security" EventCode=4663
+| table _time, Account_Name, Object_Name, Process_Name
+| sort _time
+```
+
+Hasil: ada 53 event `EventCode=4663` (Security, object access), tapi semua mulai
+`2016-08-24 17:00:xx` — 17 menit **setelah** macro dieksekusi (`16:43:12`) dan masih
+dalam rentang waktu rantai ransomware (file encryption, dll). **Noise post-eksekusi,
+bukan bukti jalur masuk file.**
+
 **Kesimpulan:** ketiga kandidat IP dari `fgt_traffic` udah di-rule-out (2 Microsoft
 legitimate, 1 fallback C2 yang terjadi setelah eksekusi). Parent chain `WINWORD.EXE`
 nunjukin bukan dibuka langsung dari Outlook. `stream:smb` gak nunjukin file masuk lewat
-network share. Gak ada sourcetype SMTP/email di dataset ini. **Delivery vector initial
-access inconclusive** — dugaan paling masuk akal adalah removable media/USB atau transfer
-fisik lain, tapi gak ada log device/USB yang bisa konfirmasi ini secara langsung.
+network share. Gak ada sourcetype SMTP/email di dataset ini. EventID yang paling relevan
+buat konfirmasi (Sysmon 11/15) gak ada, dan `EventCode=4663` yang ada cuma noise
+post-eksekusi. **Delivery vector initial access inconclusive** — dugaan paling masuk akal
+adalah removable media/USB atau transfer fisik lain, tapi gak ada log device/USB yang
+bisa konfirmasi ini secara langsung.
 Teknik yang dipetakan: **T1204.002 (User Execution: Malicious File)** — berlaku independen
 dari delivery vector spesifiknya.
 

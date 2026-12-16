@@ -126,12 +126,21 @@ Metodologi: cari sourcetype traffic eksternal di jam-jam mendekati eksekusi macr
    `17:06` (23 menit **setelah** macro dieksekusi, bukan sebelumnya), nama file generik
    (`897384.doc`, dst — bukan `Miranda_Tate_unveiled.dotm`), dan arahnya ke host lain
    (`192.168.250.20`), bukan menerima file masuk. **Bukan jalur delivery.**
+7. **Gap telemetry** — EventID yang seharusnya langsung nangkep momen file masuk adalah
+   Sysmon EventID 11 (FileCreate) atau EventID 15 (FileCreateStreamHash, nangkep Zone.Identifier/
+   MOTW buat file hasil download browser atau attachment email). **Dua-duanya gak ada**
+   di `sourcetype=XmlWinEventLog` pada dataset ini. Alternatifnya, `EventCode=4663`
+   (Security, object access) ada, tapi cuma 53 event dan semua dimulai jam `17:00`
+   tanggal `2016-08-24` — jauh **setelah** eksekusi macro (`16:43:12`), jadi noise
+   post-eksekusi, bukan bukti jalur masuk file.
 
 **Kesimpulan:** gak ada bukti network (HTTP/HTTPS/SMB) maupun email (gak ada sourcetype
 SMTP di dataset) yang nunjukin jalur masuk `Miranda_Tate_unveiled.dotm` ke `D:\`.
 Delivery vector **inconclusive** — paling masuk akal lewat media removable/USB atau
 transfer fisik lain yang gak ketangkep sourcetype yang tersedia di dataset ini, tapi
 ini dugaan, bukan dikonfirmasi lewat log device/USB (gak ada EventID yang relevan).
+Ini juga konsisten dengan gap telemetry di poin 7: EventID yang dibutuhkan buat
+konfirmasi (Sysmon 11/15) gak tersedia sama sekali di dataset.
 Teknik yang dipetakan: **T1204.002 (User Execution: Malicious File)** — berlaku
 apapun delivery vector-nya, karena user yang eksekusi langsung filenya.
 
