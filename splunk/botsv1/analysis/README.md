@@ -1,8 +1,10 @@
 # Analysis Part 1 — EventID 1, `WAYNECORPINC\bob.smith`
 
-Status: **analisis sebagian, belum jadi writeup final.** Folder ini catatan kerja buat
-lab `splunk/botsv1`, belum dipindah ke `writeups/` karena masih ada bagian yang belum
-ditelusuri (lihat "Belum dikerjakan" di bawah). Sumber mentahnya ada di `scratchpad/`
+Status: **selesai, sudah dirangkum jadi writeup final** di
+[`writeups/botsv1-cerber-ransomware-bobsmith.md`](../../../writeups/botsv1-cerber-ransomware-bobsmith.md).
+Folder ini tetap disimpan sebagai catatan kerja mentah (query lengkap, semua
+screenshot, deobfuscation payload VBS) — writeup final meringkas versi yang
+public-shareable. Sumber paling mentah ada di `scratchpad/`
 (`Mapping User 1.md`, `timeline.md`, `bedah code.md`).
 
 ## Breakdown awal
@@ -141,9 +143,3 @@ Semua item udah selesai: EventID 3 lanjutan (C2 download + checkin pasca-eksekus
 dugaan process hollowing `explorer.exe` (ternyata break process tree, bukan hollowing),
 dan jalur masuk macro (inconclusive, lihat di atas). Siap dirangkum jadi writeup final
 di `writeups/` pakai `writeups/TEMPLATE.md`.
-- **Jalur masuk macro** — belum jelas gimana `Miranda_Tate_unveiled.dotm` sampai ke
-  `D:\`. Belum ketemu sourcetype/log yang nunjukin vektor pengiriman awalnya (sempat
-  dikira ada log SMTP, ternyata salah lihat) — masih perlu ditelusuri dari nol.
-
-Begitu bagian-bagian di atas selesai, baru dirangkum ulang jadi satu writeup final di
-`writeups/` pakai `writeups/TEMPLATE.md`.

@@ -2,7 +2,7 @@
 
 Sumber: https://github.com/splunk/botsv1
 
-Status: **sedang berjalan.**
+Status: **selesai** — lihat [writeup final](../../writeups/botsv1-cerber-ransomware-bobsmith.md).
 
 ## Lingkungan lab
 - Laptop Windows (RAM 8GB) + VirtualBox
