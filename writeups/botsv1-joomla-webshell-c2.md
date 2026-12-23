@@ -3,7 +3,7 @@
 - **Lab:** [splunk/botsv1](../splunk/botsv1)
 - **Dataset:** [github.com/splunk/botsv1](https://github.com/splunk/botsv1) (`botsv1-attack-only.tgz`)
 - **Tool(s):** Splunk Enterprise + Splunk Add-on for Microsoft Windows
-- **ATT&CK technique(s):** T1110.001, T1505.003, T1036, T1571, T1105, T1071.001, T1001, T1573 (kandidat, lihat catatan)
+- **ATT&CK technique(s):** T1110.001, T1505.003, T1059.003, T1036, T1571, T1105, T1071.001, T1001, T1573 (kandidat, lihat catatan)
 
 ## Scenario
 
@@ -190,7 +190,120 @@ keberadaan obfuscation-nya sendiri sekarang **terverifikasi langsung dari isi
 traffic** — sebelumnya ini cuma dugaan tanpa bukti (lihat gap telemetry versi
 sebelumnya). Dicatat sebagai **T1001 (Data Obfuscation)**.
 
-### 5. Hand-off ke reverse shell langsung (port non-standar)
+### 5. Eksekusi command & provenance `3791.exe` (`WinEventLog` EventCode 4688)
+
+Gap telemetry sebelumnya nyebut Sysmon EventID 11 (FileCreate) gak ke-enable.
+Ternyata **process creation auditing (EventCode `4688`)** di `sourcetype=WinEventLog`
+(bukan `XmlWinEventLog`/Sysmon) justru ke-capture lengkap:
+
+```
+index=botsv1 sourcetype=WinEventLog host=we1149srv EventCode=4688
+| table _time, EventCode, New_Process_Name, Creator_Process_Name, Process_Command_Line, Account_Name
+| sort _time
+```
+
+![WinEventLog EventCode 4688 — cmd.exe via webshell, 3791.exe, recon commands](../splunk/botsv1/assets/botsv1-wineventlog-4688-agentphp-cmdexe-3791exe-recon.png)
+
+Tiga temuan penting dari sini:
+
+1. **Konfirmasi langsung `agent.php` eksekusi command OS**, bukan cuma webshell
+   HTTP murni:
+
+   ```
+   21:55:24  cmd.exe /c "dir 2>&1"       account: joomla
+   21:55:26  cmd.exe /c "ls 2>&1"        account: joomla
+   21:55:33  cmd.exe /c "ifconfig 2>&1"  account: joomla
+   ```
+
+   `account=joomla` cocok sama identity `IIS APPPOOL\joomla`. Command-nya
+   campur gaya Windows (`dir`) dan Linux (`ls`, `ifconfig`) — attacker lagi
+   fingerprint OS target. Dicatat sebagai **T1059.003 (Command and Scripting
+   Interpreter: Windows Command Shell)**.
+
+2. **Provenance `3791.exe` akhirnya ketemu** — gap terbesar di versi
+   sebelumnya:
+
+   ```
+   21:56:18  New_Process_Name: C:\inetpub\wwwroot\joomla\3791.exe
+   21:56:18  cmd.exe /c "3791.exe 2>&1"   account: joomla
+   ```
+
+   File `3791.exe` — nama file-nya literally sama dengan port reverse shell
+   yang ditemukan di `fgt_traffic` — ada di folder **yang sama persis** dengan
+   `agent.php` (`C:\inetpub\wwwroot\joomla\`), dan dieksekusi lewat `cmd.exe`
+   yang dipanggil dari webshell (`account=joomla`), cuma 54 detik setelah
+   command recon pertama. Mekanisme persis bagaimana file ini **ditulis ke
+   disk** tetap gak kebukti langsung (masih gak ada event FileCreate), tapi
+   sekarang kebukti jelas **siapa yang mengeksekusinya dan dari mana** —
+   lewat `agent.php`.
+
+3. **Command recon lanjutan, tapi di bawah account berbeda:**
+
+   ```
+   21:58:28  net  view /domain       account: IUSR
+   21:58:30  whoami                  account: IUSR
+   21:58:37  net1/net share          account: IUSR
+   21:58:50  find / "\\"             account: IUSR
+   21:58:50  net1/net session        account: IUSR
+   ```
+
+   Command-command ini (`net view /domain` — T1087.002, `whoami` — T1033,
+   `net share`/`net session` — T1135/T1049) jalan di bawah **`IUSR`**, bukan
+   `joomla` lagi — konsisten sama dugaan ini berjalan **dari dalam proses
+   `3791.exe`** (yang start sebagai `IUSR`), bukan lewat polling HTTP
+   `agent.php`. Waktunya (`21:58:xx`) juga **~26 menit lebih awal** dari sesi
+   network `3791` yang resmi tercatat di `fgt_traffic` (`22:22:03`) — artinya
+   `3791.exe` sudah aktif dan menjalankan command jauh sebelum koneksi
+   keluarnya kelihatan di firewall. Ini mengoreksi framing "hand-off" di
+   bagian berikutnya: bukan "webshell berhenti, baru reverse shell mulai",
+   tapi `3791.exe` sudah jalan paralel sejak awal — cuma momen network
+   session-nya yang baru kelihatan di firewall belakangan.
+
+4. **Dua channel jalan paralel, bukan berurutan.** Query `4688` yang sama
+   diperpanjang sampai `22:21:xx` nunjukin pola yang lebih jelas:
+
+   ```
+   22:11:06  ping    http://prankglassinebracket.jumpingcrab.com:   account: IUSR
+   22:11:23  nslookup http://prankglassinebracket.jumpingcrab.      account: IUSR
+   22:11:30  nslookup prankglassinebracket.jumpingcrab.com          account: IUSR
+   22:13:26  cmd.exe /c "dir 2>&1"                                  account: joomla
+   22:15:52  cmd.exe /c "dir 2>&1"                                  account: joomla
+   22:16:27  php-cgi.exe                                            account: joomla
+   22:16:47  cmd.exe /c "dir 2>&1"                                  account: joomla
+   22:17:17  help                                                   account: IUSR
+   22:17:22  tasklist                                               account: IUSR
+   22:19:14  cmd.exe /c "dir 2>&1"                                  account: joomla
+   22:19:22  cmd.exe /c "dir 2>&1"                                  account: joomla
+   22:19:48  cmd.exe /c "dir 2>&1"                                  account: joomla
+   22:20:10  cmd.exe /c "move ..\1.jpeg 2.jpeg 2>&1"                account: joomla
+   22:20:13  cmd.exe /c "dir 2>&1"                                  account: joomla
+   22:20:33  cmd.exe /c "move 2.jpeg imnotbatman.jpg 2>&1"          account: joomla
+   ```
+
+   Dua channel ini kelihatan jalan **bersamaan**, bukan fase A-selesai-baru-fase-B:
+   - **Channel `joomla`** (lewat `agent.php`): `dir` diulang-ulang tiap
+     beberapa menit — pola polling/heartbeat operator lewat webshell — dan
+     yang paling penting, **dua command `move`** yang nge-rename file hasil
+     download (`/poisonivy-is-coming-for-you-batman.jpeg` yang ditemukan di
+     Suricata, `22:19:10`-an) jadi `1.jpeg` → `2.jpeg` → akhirnya
+     **`imnotbatman.jpg`**. Pola file masquerading ini sejalan sama T1036
+     yang udah dicatat di bagian 4, dan nyindir hostname asli server
+     (`imreallynotbatman.com`).
+   - **Channel `IUSR`** (lewat `3791.exe`): `ping` dan `nslookup` ke domain
+     C2 `prankglassinebracket.jumpingcrab.com` (`22:11:xx`) — konfirmasi
+     konektivitas/DNS sebelum fetch payload — plus `tasklist`/`help`.
+
+   Timing-nya pas: `ping`/`nslookup` ke domain C2 (`22:11:xx`) → payload
+   104 KB di-download via HTTP port `1337` (`22:19:10`-an, Suricata) →
+   file-nya langsung di-rename dua kali (`22:20:10`, `22:20:33`) jadi
+   `imnotbatman.jpg`. Attacker kemungkinan gantian pakai dua channel ini
+   (webshell buat file ops, reverse shell buat network recon) di jendela
+   waktu yang sama.
+
+   ![WinEventLog 4688 — ping/nslookup ke domain C2](../splunk/botsv1/assets/botsv1-wineventlog-4688-ping-nslookup-c2-domain.png)
+   ![WinEventLog 4688 — move/rename payload jadi imnotbatman.jpg](../splunk/botsv1/assets/botsv1-wineventlog-4688-move-rename-imnotbatman-jpg.png)
+
+### 6. Hand-off ke reverse shell langsung (port non-standar)
 
 ```
 index=botsv1 sourcetype=fgt_traffic srcip="192.168.250.70" dstip="23.22.63.114"
@@ -205,12 +318,20 @@ index=botsv1 sourcetype=fgt_traffic srcip="192.168.250.70" dstip="23.22.63.114"
 | `22:19:12` | 1337 | 2s | 8.038 | 569.600 |
 | `22:22:03` | **3791** | **1.545s (~25,75 menit)** | 112.524 | **1.336.289** |
 
-Koneksi `3791` mulai jam `22:22:03` — **29 detik setelah** request HTTP terakhir ke
-`agent.php` (`22:21:34`). Timeline ini membuktikan `3791` **bukan** proses upload
-`agent.php` (webshell itu sudah aktif 26 menit sebelumnya), melainkan **sesi lanjutan
-langsung ke server setelah sesi HTTP webshell berhenti** — pola hand-off dari web
-shell (HTTP) ke reverse shell (raw TCP). Dicatat sebagai **T1571 (Non-Standard Port)**
-untuk kedua port (`1337`, `3791`).
+Koneksi `3791` yang **resmi tercatat di firewall** mulai jam `22:22:03` — **29 detik
+setelah** request HTTP terakhir ke `agent.php` (`22:21:34`). Awalnya ini dibaca sebagai
+"hand-off" bersih: webshell berhenti, baru reverse shell mulai. Tapi dari temuan
+`WinEventLog` EventCode 4688 (bagian 5), `3791.exe` ternyata **sudah dieksekusi jauh
+lebih awal** (`21:56:18`, lewat `agent.php`) dan sudah menjalankan command recon
+(`21:58:xx`) — jadi prosesnya **sudah jalan paralel ~26 menit** sebelum koneksi
+network-nya kelihatan di `fgt_traffic`. Timeline yang lebih akurat: `3791.exe`
+dieksekusi lewat webshell di awal sesi, bukan setelah webshell selesai — "hand-off"
+yang kelihatan di sini cuma soal **kapan koneksi keluarnya baru ke-log**, bukan kapan
+prosesnya baru mulai jalan.
+
+Timeline ini tetap membuktikan `3791` **bukan** proses upload `agent.php` (webshell
+sendiri sudah aktif sejak 26 menit sebelumnya). Dicatat sebagai **T1571 (Non-Standard
+Port)** untuk kedua port (`1337`, `3791`).
 
 Arah byte di sesi `3791` penting: `sentbyte` (keluar dari server, 110 KB) jauh lebih
 kecil dari `rcvdbyte` (masuk ke server, **1,3 MB**). Data besar mengalir **masuk**,
@@ -265,7 +386,7 @@ sendiri berlangsung 25,75 menit. Jadi mayoritas sesi `3791` ada **di luar**
 jendela waktu capture Suricata yang tersedia — absennya event TLS di sini
 lebih karena keterbatasan cakupan data, bukan konfirmasi negatif yang solid.
 
-### 6. Domain C2 & gap kebijakan webfilter (`fgt_utm`)
+### 7. Domain C2 & gap kebijakan webfilter (`fgt_utm`)
 
 ```
 index=botsv1 sourcetype=fgt_utm dstip=23.22.63.114
@@ -327,7 +448,14 @@ Dua temuan dari sini:
    `state="TRUNCATED"` dan `stored=false` — isi file aslinya gak ke-capture,
    tapi metadata transaksinya (hostname, URL, ukuran, content-type) solid
    sebagai bukti **T1105 (Ingress Tool Transfer)** tambahan di luar sesi
-   `3791` yang sudah dibahas di bagian 5.
+   `3791` yang sudah dibahas di bagian 6.
+
+   Konfirmasi lanjutannya ada di `WinEventLog` EventCode `4688` (bagian 5,
+   poin 4): persis setelah download ini, ada dua command `move` dari webshell
+   yang nge-rename file-nya — `1.jpeg` → `2.jpeg` → **`imnotbatman.jpg`**.
+   Jadi payload yang di-download di sini bukan cuma "kelihatan disamarkan"
+   dari metadata HTTP doang, tapi **kebukti langsung** di-rename berkali-kali
+   di disk oleh attacker sendiri.
 
 2. **Gap kebijakan, bukan gap deteksi:** FortiGuard **sudah benar** mengenali
    domain ini — `cat=26 "Malicious Websites"`, `crlevel=high` — tapi traffic
@@ -358,6 +486,10 @@ antar sourcetype, bukan dari NIDS alert.
 - URL C2: `/poisonivy-is-coming-for-you-batman.jpeg` (104 KB, `Content-Type:
   image/jpeg` — payload disamarkan sebagai gambar, confirmed `sourcetype=suricata`)
 - Web shell: `/joomla/agent.php`
+- Reverse shell binary: `C:\inetpub\wwwroot\joomla\3791.exe` (dieksekusi lewat
+  `cmd.exe` dari webshell, `account=joomla`)
+- Payload ter-rename jadi: `imnotbatman.jpg` (dari `1.jpeg`/`2.jpeg`, lewat
+  2 command `move` via webshell)
 - Endpoint brute-force: `/joomla/administrator/index.php` (`username=admin`,
   412 password unik dicoba, termasuk `batman`)
 - Port non-standar: `1337` (webshell check-in awal), `3791` (reverse shell, 25,75 menit)
@@ -369,16 +501,25 @@ antar sourcetype, bukan dari NIDS alert.
 - Web shell diakses 194x lewat HTTP dengan User-Agent + Referer acak tiap request
   (anti-signature evasion); count 1.236 (brute-force) dan 194 (webshell) ini
   konsisten persis di tiga sourcetype independen (IIS, `stream:http`, Suricata)
+- Command OS dieksekusi langsung lewat `agent.php` (`cmd.exe /c "dir"`, `ls`,
+  `ifconfig`, account `joomla`), confirmed via `WinEventLog` EventCode 4688
+  — T1059.003 (Command and Scripting Interpreter: Windows Command Shell)
 - Payload 104 KB diunduh dari C2 (`/poisonivy-is-coming-for-you-batman.jpeg`,
   `Content-Type: image/jpeg`) — disamarkan sebagai file gambar, isi asli gak
-  ke-capture (Suricata truncated di 1.280 byte)
+  ke-capture (Suricata truncated di 1.280 byte), lalu **di-rename 2x jadi
+  `imnotbatman.jpg`** lewat webshell (confirmed via EventCode 4688)
+- Dua channel command-and-control jalan **paralel**: `agent.php` (account
+  `joomla` — file ops, polling `dir`) dan `3791.exe` (account `IUSR` — recon,
+  `ping`/`nslookup` ke domain C2 sebelum fetch payload)
 - Komunikasi webshell terenkripsi/encoded: tiap respons dibungkus tag hex acak
   berisi blob non-base64-polos (dikonfirmasi dari isi `dest_content`)
 - Sesi reverse shell port `3791` ditag `app="ssl"` oleh `stream:tcp` (mirip
   TLS handshake), tapi sertifikat gak ke-capture penuh — kandidat T1573
   (Encrypted Channel), belum terkonfirmasi 100% TLS asli vs byte yang menyamar
-- Hand-off dari webshell HTTP ke reverse shell TCP langsung (29 detik setelah sesi
-  HTTP terakhir)
+- `3791.exe` dieksekusi lewat webshell jauh sebelum sesi network-nya resmi
+  tercatat di firewall (`21:56:18` vs `22:22:03`, selisih ~26 menit) — proses
+  jalan paralel, bukan hand-off sekuensial "webshell berhenti baru reverse
+  shell mulai"
 - Transfer data besar (1,3 MB) masuk ke server lewat sesi reverse shell, arah
   kebalikan dari pola exfiltrasi
 - FortiGuard sudah benar mengklasifikasikan domain C2 sebagai `Malicious
