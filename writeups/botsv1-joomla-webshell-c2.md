@@ -3,7 +3,7 @@
 - **Lab:** [splunk/botsv1](../splunk/botsv1)
 - **Dataset:** [github.com/splunk/botsv1](https://github.com/splunk/botsv1) (`botsv1-attack-only.tgz`)
 - **Tool(s):** Splunk Enterprise + Splunk Add-on for Microsoft Windows
-- **ATT&CK technique(s):** T1190, T1505.003, T1036, T1571, T1105, T1071.001
+- **ATT&CK technique(s):** T1110.001, T1505.003, T1036, T1571, T1105, T1071.001, T1001
 
 ## Scenario
 
@@ -74,7 +74,7 @@ aktivitas C2/honeypot, terlepas dari fakta `23.22.63.114` di-hosting di AWS EC2
 besar bukan indikator "legit", infrastruktur serangan murah dan sekali pakai memang
 sering numpang di sana justru karena reputasi IP range-nya bersih).
 
-### 3. Initial access — exploit otomatis ke `administrator/index.php`
+### 3. Initial access — brute-force credential ke `administrator/index.php`
 
 Cek log web IIS buat `23.22.63.114`:
 
@@ -88,10 +88,37 @@ index=botsv1 sourcetype=iis clientip="23.22.63.114"
 |---|---|---|---|
 | `21:45:10` – `21:46:53` (103 detik) | `/joomla/administrator/index.php` | 1.236 request | **`Python-urllib/2.7`** (konsisten di semua request) |
 
-~12 request/detik dengan satu User-Agent yang sama persis di semua request — ini pola
-tool exploit otomatis, bukan brute-force manual atau browsing manusia. Dicatat sebagai
-**T1190 (Exploit Public-Facing Application)**: initial access-nya lewat exploitasi
-komponen admin Joomla, bukan credential brute-force biasa.
+~12 request/detik dengan satu User-Agent yang sama persis di semua request — pola
+tool otomatis, jelas bukan browsing manusia. Log IIS W3C di atas cuma metadata
+(method/URI/status), gak nyimpen isi body request — jadi awalnya sempat disangka
+"exploit tool generik, bukan brute-force credential biasa".
+
+Isi body POST asli baru kebuka lewat export `sourcetype=stream:http`
+(`src_content`), dan ternyata membantah dugaan itu:
+
+```
+username=admin&task=login&option=com_login&passwd=rock
+username=admin&task=login&option=com_login&passwd=arthur
+username=admin&task=login&option=com_login&passwd=monkey
+username=admin&task=login&option=com_login&passwd=letmein
+... (412 password unik, semua terhadap username=admin tetap)
+```
+
+**412 password berbeda** dicoba satu-satu terhadap `username=admin` yang tetap —
+ini pola dictionary/wordlist credential brute-force klasik (password umum:
+`baseball`, `abc123`, `qwerty`, `monkey`, dst). Salah satu yang dicoba bahkan
+literally `passwd=batman` — cocok banget sama hostname asli server ini,
+`imreallynotbatman.com` (dikonfirmasi lewat header `Location` di
+[writeup Acunetix](botsv1-acunetix-vulnscan-40-80-148-42.md)). Password mana
+yang akhirnya berhasil tidak bisa dipastikan langsung dari capture ini — halaman
+redirect login Joomla tampil identik baik gagal maupun berhasil — tapi
+keberhasilannya terbukti tidak langsung lewat kemunculan webshell `agent.php`
+beberapa menit kemudian.
+
+Ini mengoreksi kesimpulan awal: bukan "exploit tool generik", tapi
+**T1110.001 (Brute Force: Password Guessing)** — wordlist credential brute-force
+yang dieksekusi otomatis lewat script (makanya rate-nya tinggi dan UA-nya
+konsisten di semua 1.236 percobaan).
 
 > Gap telemetry: tidak ditemukan event Sysmon `EventID=11` (FileCreate) untuk file
 > `agent.php` di rentang `21:46:53`–`21:55:22` (antara exploit selesai dan akses
@@ -117,6 +144,22 @@ UA/Referer di log.
 ![Log IIS raw — request agent.php dengan User-Agent & Referer acak tiap request](../splunk/botsv1/assets/botsv1-iis-agentphp-random-ua-referer-raw.png)
 
 `agent.php` dicatat sebagai **T1505.003 (Server Software Component: Web Shell)**.
+
+Isi respons webshell (`dest_content` di `stream:http`) juga sekarang kebaca, dan
+memang terenkripsi/encoded — bukan command/output polos:
+
+```
+<34819d7b>S6g7MTlkN2M=</34819d7b>
+<34819d7b>S6hrYblkdOeH+KRltAZ65+/IiuUtWWlMM36LNw8=</34819d7b>
+```
+
+Setiap respons dibungkus tag hex acak (`<34819d7b>...</34819d7b>`, konsisten
+sepanjang sesi) berisi blob yang kelihatan seperti base64 — tapi hasil decode-nya
+tetap binary gak terbaca, jadi ada layer cipher tambahan di atas base64, bukan
+base64 polos. Belum dicoba memecahkan skema/kunci enkripsi persisnya, tapi
+keberadaan obfuscation-nya sendiri sekarang **terverifikasi langsung dari isi
+traffic** — sebelumnya ini cuma dugaan tanpa bukti (lihat gap telemetry versi
+sebelumnya). Dicatat sebagai **T1001 (Data Obfuscation)**.
 
 ### 5. Hand-off ke reverse shell langsung (port non-standar)
 
@@ -201,14 +244,18 @@ Dua temuan dari sini:
   FortiGuard `cat=26 "Malicious Websites"`, `crlevel=high`
 - URL C2: `/poisonivy-is-coming-for-you-batman.jpeg`
 - Web shell: `/joomla/agent.php`
-- Endpoint exploit awal: `/joomla/administrator/index.php`
+- Endpoint brute-force: `/joomla/administrator/index.php` (`username=admin`,
+  412 password unik dicoba, termasuk `batman`)
 - Port non-standar: `1337` (webshell check-in awal), `3791` (reverse shell, 25,75 menit)
 
 **Behaviors kunci:**
-- Exploit otomatis (tool signature `Python-urllib/2.7`, ~12 req/detik, 1.236 request
-  dalam 103 detik) ke komponen admin Joomla — bukan brute-force manual
+- Credential brute-force wordlist (412 password unik terhadap `username=admin`
+  tetap, tool signature `Python-urllib/2.7`, ~12 req/detik, 1.236 request dalam
+  103 detik) — dieksekusi otomatis, bukan exploit kerentanan aplikasi
 - Web shell diakses 194x lewat HTTP dengan User-Agent + Referer acak tiap request
   (anti-signature evasion)
+- Komunikasi webshell terenkripsi/encoded: tiap respons dibungkus tag hex acak
+  berisi blob non-base64-polos (dikonfirmasi dari isi `dest_content`)
 - Hand-off dari webshell HTTP ke reverse shell TCP langsung (29 detik setelah sesi
   HTTP terakhir)
 - Transfer data besar (1,3 MB) masuk ke server lewat sesi reverse shell, arah
@@ -231,17 +278,22 @@ Dua temuan dari sini:
 **Gap telemetry:**
 - Tidak ada event Sysmon EventID 11 (FileCreate) untuk `agent.php` — mekanisme upload
   awal webshell tidak terkonfirmasi dari data yang tersedia
-- Isi payload/command di sesi webshell & reverse shell tidak terlihat dari log IIS
-  W3C (tidak mencatat body request/response) — klaim command terenkripsi/obfuscated
-  (T1001) **tidak bisa diverifikasi** tanpa data stream/pcap tambahan, jadi tidak
-  dimasukkan ke technique list di atas
+- Password spesifik yang berhasil login dari wordlist 412 kata tidak bisa dipastikan
+  langsung (halaman redirect login Joomla identik baik gagal maupun berhasil) —
+  keberhasilannya cuma terbukti tidak langsung lewat kemunculan webshell
+- Skema/kunci enkripsi persis komunikasi webshell (tag hex + blob non-base64-polos)
+  belum dicoba dipecahkan — baru sebatas konfirmasi bahwa obfuscation-nya memang ada
 
 ## Detection takeaway
 
 - **Log web (IIS/Apache) dengan satu User-Agent script (`Python-urllib`, `curl`,
   `libwww-perl`, dll) yang membombardir endpoint admin CMS puluhan/ratusan request
-  per menit** — signature reliable buat exploit tool otomatis, sulit dipalsukan
-  karena tool exploit jarang spoof UA-nya sendiri di fase awal.
+  per menit** — signature reliable buat brute-force/exploit tool otomatis, sulit
+  dipalsukan karena tool jarang spoof UA-nya sendiri di fase awal.
+- **Rate-limit/lockout di form login admin CMS** (percobaan login gagal
+  beruntun dari satu IP/sesi) — kasus ini 412 percobaan password dalam 103 detik
+  lolos tanpa hambatan; lockout setelah beberapa kali gagal akan memutus
+  brute-force ini jauh sebelum sempat berhasil.
 - **Proses app pool/worker web server (`IIS APPPOOL\*`, `w3wp.exe`) yang bikin
   koneksi outbound ke internet di luar port 80/443/database** — app pool secara
   desain tidak butuh egress sembarangan; Sigma rule arahnya: "parent process
@@ -263,5 +315,5 @@ Dua temuan dari sini:
 ## References
 
 - Dataset: [github.com/splunk/botsv1](https://github.com/splunk/botsv1)
-- MITRE ATT&CK: [T1190](https://attack.mitre.org/techniques/T1190/), [T1505.003](https://attack.mitre.org/techniques/T1505/003/), [T1036](https://attack.mitre.org/techniques/T1036/), [T1571](https://attack.mitre.org/techniques/T1571/), [T1105](https://attack.mitre.org/techniques/T1105/), [T1071.001](https://attack.mitre.org/techniques/T1071/001/)
+- MITRE ATT&CK: [T1110.001](https://attack.mitre.org/techniques/T1110/001/), [T1505.003](https://attack.mitre.org/techniques/T1505/003/), [T1036](https://attack.mitre.org/techniques/T1036/), [T1571](https://attack.mitre.org/techniques/T1571/), [T1105](https://attack.mitre.org/techniques/T1105/), [T1071.001](https://attack.mitre.org/techniques/T1071/001/), [T1001](https://attack.mitre.org/techniques/T1001/)
 - Writeup lain dari lab yang sama: [`botsv1-cerber-ransomware-bobsmith.md`](botsv1-cerber-ransomware-bobsmith.md), [`botsv1-acunetix-vulnscan-40-80-148-42.md`](botsv1-acunetix-vulnscan-40-80-148-42.md)
