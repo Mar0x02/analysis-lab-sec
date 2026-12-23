@@ -58,13 +58,6 @@ duration=240 sentbyte=318 rcvdbyte=212 ...
 
 Confirmed: `192.168.250.70` ter-NAT (SNAT) ke IP publik **`71.39.18.126`**.
 
-> Catatan metodologi: sempat ada IP `71.39.18.122` (beda satu digit terakhir) yang
-> ketemu gak sengaja saat investigasi — host itu menerima scan Telnet/SMB/RPC/SSH
-> dari puluhan negara. Setelah dicek, **tidak ada bukti `transip` yang menunjuk ke
-> `71.39.18.122`** dari host ini — jadi itu **noise internet background scanning**
-> yang tidak berhubungan, bukan IOC dari kasus ini. Dua IP ini mirip tapi beda
-> entitas; dicatat di sini supaya tidak ketuker ke writeup lain.
-
 FortiGuard sendiri men-tag traffic ke `23.22.63.114` dengan `applist="Honeypot-Access"`
 — konfirmasi independen bahwa destinasi ini memang sudah dikenali berasosiasi dengan
 aktivitas C2/honeypot, terlepas dari fakta `23.22.63.114` di-hosting di AWS EC2
@@ -217,10 +210,6 @@ Dua temuan dari sini:
   kebijakan, bukan gap deteksi
 
 **Yang di-rule-out secara eksplisit:**
-- `71.39.18.122` — IP mirip (`71.39.18.126` vs `.122`) yang ketemu gak sengaja saat
-  pivot ke `fgt_traffic`, ternyata cuma internet background scanning (Telnet dari
-  Rusia, SMB/RPC/SSH dari berbagai negara) — tidak ada bukti `transip` yang
-  menghubungkannya ke host ini
 - Hosting AWS EC2 pada `23.22.63.114` — bukan indikator legitimasi
 - Hipotesis "exfiltrasi" di sesi port `3791` — dibantah oleh arah byte (`rcvdbyte` >
   `sentbyte`, data masuk bukan keluar)
