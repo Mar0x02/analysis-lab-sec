@@ -17,16 +17,18 @@ tertentu — ternyata datanya nunjukin sesuatu yang berbeda.
 
 ### 1. Volume & rentang waktu
 
-Pencarian pertama kali kena limit export CSV (10.000 baris, hanya separuh
-pertama secara kronologis). Supaya akurat, ambil langsung dari index:
+IP ini ketemu gak sengaja saat investigasi `23.22.63.114` di log IIS host yang
+sama — volume request dari `40.80.148.42` jauh lebih besar dan lebih "berisik",
+jadi ditelusuri terpisah:
 
 ```
 index=botsv1 sourcetype=iis c_ip="40.80.148.42"
 | stats earliest(_time) as first_seen, latest(_time) as last_seen, count
+| convert ctime(first_seen) ctime(last_seen)
 ```
 
-Hasil: **20.967 event**, `first_seen=1470865005` (`2016-08-10 21:36:45 UTC`),
-`last_seen=1470867747` (`2016-08-10 22:22:27 UTC`) — rentang **45,7 menit**,
+Hasil: **20.967 event**, `first_seen=2016-08-10 21:36:45`,
+`last_seen=2016-08-10 22:22:27` — rentang **45,7 menit**,
 rata-rata **~7,6 request/detik** sustained dari satu IP. Ini di luar pola
 browsing manusia.
 
