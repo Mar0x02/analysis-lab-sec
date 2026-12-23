@@ -107,11 +107,52 @@ Tomcat, `_layouts/scriptresx.ashx` — SharePoint). Scanner-nya menembak profil
 scan generik ke semua kemungkinan platform, tidak spesifik tahu server ini
 Joomla.
 
+### 4. Verifikasi lewat `stream:http` — hostname asli & konfirmasi tidak ada kebocoran data
+
+Log IIS (W3C) di atas cuma metadata — gak nangkep header/body asli. Export penuh
+`sourcetype=stream:http` buat IP ini (684.204 baris, ~124 MB, kelewat besar buat
+dibuka langsung) diproses pakai `grep` lokal:
+
+```
+sourcetype=stream:http c_ip="40.80.148.42" dest_ip="192.168.250.70"
+```
+
+Dua temuan utama:
+
+1. **Hostname publik asli target**: header redirect `Location:` yang
+   dibalikin server konsisten nunjuk ke **`imreallynotbatman.com`** (86.087
+   kemunculan). Response header juga bongkar stack backend-nya:
+   `Server: Microsoft-IIS/8.5`, `X-Powered-By: PHP/5.5.38`.
+
+   Contoh satu event (payload time-based blind SQLi di parameter
+   `searchword`, server balas `303` redirect ke halaman yang sama):
+
+   ```
+   Location: http://imreallynotbatman.com/joomla/index.php/component/search/
+   ?searchword=(select(0)from(select(sleep(3)))v)/*'...
+   Server: Microsoft-IIS/8.5
+   X-Powered-By: PHP/5.5.38
+   ```
+
+2. **Konfirmasi tidak ada SQLi yang berhasil** — kali ini dicek dari **isi
+   body response**, bukan cuma status code:
+
+   | Dicari di response body | Hasil |
+   |---|---|
+   | Nama tabel default Joomla (`jos_users`, `jos_session`, `jos_content`) | 0 kemunculan |
+   | Error disclosure MySQL/PHP (`Warning: mysql_...`, `SQL syntax`) | 0 kemunculan |
+   | `information_schema` di response | 3 kemunculan — semuanya payload request yang ke-*echo* balik di `uri_query`/`Location` header, bukan data asli yang kecuri |
+
+   Ini memperkuat kesimpulan **T1595.002** di atas: bukan cuma "gak ada status
+   code aneh", tapi isi response body-nya sendiri udah dicek langsung dan
+   memang nihil data bocor.
+
 ## Findings
 
 **IOC:**
 - Sumber: `40.80.148.42`
-- Target: `we1149srv` (`192.168.250.70`)
+- Target: `we1149srv` (`192.168.250.70`), hostname publik `imreallynotbatman.com`
+- Stack backend: `Microsoft-IIS/8.5`, `PHP/5.5.38`
 - Tool teridentifikasi: Acunetix Web Vulnerability Scanner (signature literal
   di URI, HTTP method, dan parameter)
 - Rentang: `2016-08-10 21:36:45` – `22:22:27` UTC, 20.967 event
@@ -130,10 +171,11 @@ Joomla.
 - Hipotesis brute-force — tidak ada kombinasi username/password di request
   manapun ke endpoint admin
 - T1190 (Exploit Public-Facing Application) — **tidak ada bukti** eksploitasi
-  berhasil dari IP ini (gak ada webshell baru, gak ada respons yang
-  mengonfirmasi data backend bocor); yang ada cuma payload test yang dikirim.
-  Beda dengan kasus `23.22.63.114` ([writeup terpisah](botsv1-joomla-webshell-c2.md))
-  yang terbukti berhasil menjatuhkan web shell.
+  berhasil dari IP ini. Dicek dua lapis: status code (gak ada pola sukses yang
+  konsisten) **dan** isi body response via `stream:http` (gak ada tabel Joomla
+  atau error DB yang bocor). Beda dengan kasus `23.22.63.114`
+  ([writeup terpisah](botsv1-joomla-webshell-c2.md)) yang terbukti berhasil
+  menjatuhkan web shell.
 - Hubungan dengan kasus webshell `23.22.63.114` — scan ini berakhir
   `22:22:27`, 24 detik setelah sesi reverse shell `23.22.63.114` di port `3791`
   mulai (`22:22:03`). **Kedekatan waktu ini dicatat sebagai observasi, bukan
@@ -156,6 +198,11 @@ Joomla.
 - **Rate per source IP** (~7,6 request/detik sustained selama 45+ menit) jauh
   di atas pola browsing manusia — threshold rate-based alerting per `c_ip`
   akan nangkep ini terlepas dari isi payload-nya.
+- **Status code/metadata saja gak cukup buat mastiin eksploitasi gagal atau
+  berhasil** — butuh log yang nyimpen body response asli (`stream:http`, full
+  packet capture) buat benar-benar ngecek ada data yang bocor atau nggak.
+  Log IIS W3C biasa cukup buat deteksi awal, tapi gak cukup buat kesimpulan
+  forensik final soal dampak.
 
 ## References
 
