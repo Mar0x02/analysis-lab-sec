@@ -3,7 +3,7 @@
 - **Lab:** [splunk/botsv1](../splunk/botsv1)
 - **Dataset:** [github.com/splunk/botsv1](https://github.com/splunk/botsv1) (`botsv1-attack-only.tgz`)
 - **Tool(s):** Splunk Enterprise + Splunk Add-on for Microsoft Windows
-- **ATT&CK technique(s):** T1190, T1505.003, T1036, T1571, T1105
+- **ATT&CK technique(s):** T1190, T1505.003, T1036, T1571, T1105, T1071.001
 
 ## Scenario
 
@@ -146,12 +146,58 @@ lewat sesi ini.
 
 ![fgt_traffic raw event — NAT 192.168.250.70 ke 71.39.18.126, applist Honeypot-Access](../splunk/botsv1/assets/botsv1-fgttraffic-nat-we1149srv-71-39-18-126.png)
 
+### 6. Domain C2 & gap kebijakan webfilter (`fgt_utm`)
+
+```
+index=botsv1 sourcetype=fgt_utm dstip=23.22.63.114
+```
+
+3 event (`subtype=webfilter eventtype=ftgd_allow`), cocok dengan 3 sesi port `1337`
+yang sama di tabel atas (`22:10:21`/`22:13:46`/`22:19:10`-an — field `_time` di
+`fgt_utm` ini pakai jam device Fortigate, bukan UTC, jadi ada selisih tampilan
+dibanding tabel `fgt_traffic` sebelumnya, tapi `sessionid` & byte count-nya identik
+— sesi yang sama dilihat dari dua sourcetype berbeda: `fgt_traffic` buat sisi
+network, `fgt_utm` buat sisi webfilter/app-control).
+
+Isi event yang penting:
+
+```
+hostname="pranklassinebracket.jumpingcrab.com:1337"
+url="/poisonivy-is-coming-for-you-batman.jpeg"
+service=HTTP action=passthrough
+msg="URL belongs to an allowed category in policy" method=domain
+cat=26 catdesc="Malicious Websites" crscore=30 crlevel=high
+```
+
+Dua temuan dari sini:
+
+1. **Domain C2 baru:** `pranklassinebracket.jumpingcrab.com` — `jumpingcrab.com`
+   adalah provider Dynamic DNS gratis, pola umum yang dipakai attacker supaya
+   bisa ganti-ganti IP backend tanpa ganti nama domain. URL path-nya sendiri
+   (`/poisonivy-is-coming-for-you-batman.jpeg`) berisi referensi eksplisit ke
+   PoisonIvy (RAT yang dikenal luas) — bukan nama file gambar asli, kemungkinan
+   penanda/taunt dari pembuat skenario. Traffic-nya `service=HTTP`, jadi C2 ini
+   jalan di atas protokol HTTP walau portnya non-standar (`1337`) — dicatat
+   sebagai **T1071.001 (Application Layer Protocol: Web Protocols)**.
+2. **Gap kebijakan, bukan gap deteksi:** FortiGuard **sudah benar** mengenali
+   domain ini — `cat=26 "Malicious Websites"`, `crlevel=high` — tapi traffic
+   tetap **`action=passthrough`** karena profil webfilter (`profile="monitor-all"`)
+   yang dipakai policy ini diset cuma monitor, bukan block, untuk kategori
+   tersebut (`msg="URL belongs to an allowed category in policy"`). Ini bukan
+   mesin deteksi yang gagal — mesinnya benar, tapi konfigurasi kebijakan yang
+   membiarkannya lewat.
+
+![fgt_utm webfilter — domain C2 dikategorikan Malicious Websites (crlevel=high) tapi action=passthrough](../splunk/botsv1/assets/botsv1-fgtutm-webfilter-malicious-category-allowed-policy-gap.png)
+
 ## Findings
 
 **IOC:**
 - Host korban: `we1149srv` / `192.168.250.70` (IIS + Joomla), NAT publik `71.39.18.126`
 - Attacker/C2: `23.22.63.114` (`ec2-23-22-63-114.compute-1.amazonaws.com`), ditag
   FortiGuard `applist="Honeypot-Access"`
+- Domain C2: `pranklassinebracket.jumpingcrab.com` (Dynamic DNS), dikategorikan
+  FortiGuard `cat=26 "Malicious Websites"`, `crlevel=high`
+- URL C2: `/poisonivy-is-coming-for-you-batman.jpeg`
 - Web shell: `/joomla/agent.php`
 - Endpoint exploit awal: `/joomla/administrator/index.php`
 - Port non-standar: `1337` (webshell check-in awal), `3791` (reverse shell, 25,75 menit)
@@ -165,6 +211,10 @@ lewat sesi ini.
   HTTP terakhir)
 - Transfer data besar (1,3 MB) masuk ke server lewat sesi reverse shell, arah
   kebalikan dari pola exfiltrasi
+- FortiGuard sudah benar mengklasifikasikan domain C2 sebagai `Malicious
+  Websites`/`crlevel=high`, tapi traffic tetap lolos (`action=passthrough`)
+  karena profil webfilter policy ini diset monitor-only, bukan block — gap
+  kebijakan, bukan gap deteksi
 
 **Yang di-rule-out secara eksplisit:**
 - `71.39.18.122` — IP mirip (`71.39.18.126` vs `.122`) yang ketemu gak sengaja saat
@@ -202,9 +252,15 @@ lewat sesi ini.
 - **Perhatikan arah byte (`sentbyte` vs `rcvdbyte`), bukan cuma total volume**, saat
   menilai sesi mencurigakan sebagai exfiltrasi vs ingress transfer — kesimpulan
   arahnya bisa terbalik kalau cuma lihat angka besar tanpa cek arahnya.
+- **Audit profil webfilter per kategori FortiGuard, bukan cuma pasang-dan-lupa**:
+  kasus ini `crlevel=high`/`cat=26 Malicious Websites` sudah benar terdeteksi tapi
+  policy-nya `profile="monitor-all"` sehingga tetap `action=passthrough`. Kategori
+  risiko tinggi (`crlevel=high`/`critical`) semestinya default **block**, bukan
+  monitor — cek konfigurasi profil webfilter yang dipakai, jangan asumsikan
+  "kategori sudah terdeteksi" berarti "sudah diblokir".
 
 ## References
 
 - Dataset: [github.com/splunk/botsv1](https://github.com/splunk/botsv1)
-- MITRE ATT&CK: [T1190](https://attack.mitre.org/techniques/T1190/), [T1505.003](https://attack.mitre.org/techniques/T1505/003/), [T1036](https://attack.mitre.org/techniques/T1036/), [T1571](https://attack.mitre.org/techniques/T1571/), [T1105](https://attack.mitre.org/techniques/T1105/)
+- MITRE ATT&CK: [T1190](https://attack.mitre.org/techniques/T1190/), [T1505.003](https://attack.mitre.org/techniques/T1505/003/), [T1036](https://attack.mitre.org/techniques/T1036/), [T1571](https://attack.mitre.org/techniques/T1571/), [T1105](https://attack.mitre.org/techniques/T1105/), [T1071.001](https://attack.mitre.org/techniques/T1071/001/)
 - Writeup lain dari lab yang sama: [`botsv1-cerber-ransomware-bobsmith.md`](botsv1-cerber-ransomware-bobsmith.md), [`botsv1-acunetix-vulnscan-40-80-148-42.md`](botsv1-acunetix-vulnscan-40-80-148-42.md)
