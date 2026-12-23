@@ -2,7 +2,9 @@
 
 Sumber: https://github.com/splunk/botsv1
 
-Status: **selesai** — lihat [writeup final](../../writeups/botsv1-cerber-ransomware-bobsmith.md).
+Status: **selesai** — dua kasus:
+- [Rantai infeksi ransomware Cerber (`bob.smith`)](../../writeups/botsv1-cerber-ransomware-bobsmith.md)
+- [Web shell & C2 reverse shell lewat Joomla (`we1149srv`)](../../writeups/botsv1-joomla-webshell-c2.md)
 
 ## Lingkungan lab
 - Laptop Windows (RAM 8GB) + VirtualBox

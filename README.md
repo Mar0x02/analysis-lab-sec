@@ -8,7 +8,7 @@ dan mendokumentasikan temuannya sebagai writeup ala insiden.
 
 | Lab | Tool | Dataset | Status |
 |---|---|---|---|
-| [splunk/botsv1](splunk/botsv1) | Splunk | Splunk BOTS v1 | [selesai](writeups/botsv1-cerber-ransomware-bobsmith.md) |
+| [splunk/botsv1](splunk/botsv1) | Splunk | Splunk BOTS v1 | selesai — [ransomware Cerber](writeups/botsv1-cerber-ransomware-bobsmith.md), [web shell & C2 Joomla](writeups/botsv1-joomla-webshell-c2.md) |
 | [splunk/botsv2](splunk/botsv2) | Splunk | Splunk BOTS v2 | belum mulai |
 | [splunk/botsv3](splunk/botsv3) | Splunk | Splunk BOTS v3 | belum mulai |
 | [splunk/attack_data](splunk/attack_data) | Splunk | splunk/attack_data | belum mulai |

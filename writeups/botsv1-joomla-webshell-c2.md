@@ -1,0 +1,208 @@
+# Splunk BOTS v1 — Web Shell & C2 Reverse Shell via Joomla CMS (`we1149srv` / `192.168.250.70`)
+
+- **Lab:** [splunk/botsv1](../splunk/botsv1)
+- **Dataset:** [github.com/splunk/botsv1](https://github.com/splunk/botsv1) (`botsv1-attack-only.tgz`)
+- **Tool(s):** Splunk Enterprise + Splunk Add-on for Microsoft Windows
+- **ATT&CK technique(s):** T1190, T1505.003, T1036, T1571, T1105
+
+## Scenario
+
+Saat memverifikasi traffic IIS/Joomla di host `we1149srv` (`192.168.250.70`,
+`index=botsv1`), ditemukan proses `IIS APPPOOL\joomla` membuat koneksi outbound ke
+dua IP eksternal di port non-standar. Tugasnya: rekonstruksi apa yang terjadi di
+server ini — bagaimana attacker masuk, apa yang di-drop, dan ke mana komunikasi
+lanjutannya mengarah.
+
+Scope log yang dipakai: `XmlWinEventLog` (Sysmon EventID 3 — network connection),
+log web IIS (W3C — `cs_uri_stem`, `cs_User_Agent`, `cs_Referer`), dan Fortigate
+(`fgt_traffic`).
+
+## Investigation
+
+### 1. Titik awal — outbound connection dari proses `joomla` apppool
+
+```
+index=botsv1 sourcetype=XmlWinEventLog User="IIS APPPOOL\joomla" (DestinationPort != 3306)
+| table _time, EventCode, EventID, User, SourceIp, SourcePort, DestinationIp, DestinationPort, DestinationPortName, DestinationHostname
+```
+
+(Port 3306/MySQL sengaja dibuang dari hasil karena itu traffic normal apppool ke
+database lokal, bukan outbound ke internet.)
+
+9 event tersisa, semua dari `SourceIp=192.168.250.70`, mengarah ke dua destinasi:
+
+| DestinationIp | DestinationPort | Count | DestinationHostname |
+|---|---|---|---|
+| `23.22.63.114` | 1337 | 3 | `ec2-23-22-63-114.compute-1.amazonaws.com` |
+| `108.161.187.134` | 80 | 6 | `http` |
+
+Proses apppool web app **tidak ada alasan legit** untuk inisiasi koneksi outbound ke
+port `1337` — itu kandidat IOC kuat sejak awal.
+
+![XmlWinEventLog IIS APPPOOL joomla outbound 1337 & 80 dengan DestinationHostname](../splunk/botsv1/assets/botsv1-xmlwineventlog-joomla-apppool-outbound-1337-80-hostname.png)
+
+### 2. Konfirmasi NAT — IP publik host ini
+
+Di `fgt_traffic`, dicari event dengan `srcip=192.168.250.70` untuk tahu IP publik
+hasil NAT-nya (bukan nebak):
+
+```
+index=botsv1 sourcetype=fgt_traffic srcip="192.168.250.70" dstip="23.22.63.114"
+```
+
+```
+srcip=192.168.250.70 ... dstip=23.22.63.114 dstport=1337 ... trandisp=snat
+transip=71.39.18.126 service="tcp/1337" appcat="unknown" applist="Honeypot-Access"
+duration=240 sentbyte=318 rcvdbyte=212 ...
+```
+
+Confirmed: `192.168.250.70` ter-NAT (SNAT) ke IP publik **`71.39.18.126`**.
+
+> Catatan metodologi: sempat ada IP `71.39.18.122` (beda satu digit terakhir) yang
+> ketemu gak sengaja saat investigasi — host itu menerima scan Telnet/SMB/RPC/SSH
+> dari puluhan negara. Setelah dicek, **tidak ada bukti `transip` yang menunjuk ke
+> `71.39.18.122`** dari host ini — jadi itu **noise internet background scanning**
+> yang tidak berhubungan, bukan IOC dari kasus ini. Dua IP ini mirip tapi beda
+> entitas; dicatat di sini supaya tidak ketuker ke writeup lain.
+
+FortiGuard sendiri men-tag traffic ke `23.22.63.114` dengan `applist="Honeypot-Access"`
+— konfirmasi independen bahwa destinasi ini memang sudah dikenali berasosiasi dengan
+aktivitas C2/honeypot, terlepas dari fakta `23.22.63.114` di-hosting di AWS EC2
+(reverse DNS `ec2-23-22-63-114.compute-1.amazonaws.com` — hosting di cloud provider
+besar bukan indikator "legit", infrastruktur serangan murah dan sekali pakai memang
+sering numpang di sana justru karena reputasi IP range-nya bersih).
+
+### 3. Initial access — exploit otomatis ke `administrator/index.php`
+
+Cek log web IIS buat `23.22.63.114`:
+
+```
+index=botsv1 sourcetype=iis clientip="23.22.63.114"
+| table _time, cs_method, cs_uri_stem, sc_status, cs_User_Agent, cs_Referer
+| sort _time
+```
+
+| Rentang waktu | URI | Request | User-Agent |
+|---|---|---|---|
+| `21:45:10` – `21:46:53` (103 detik) | `/joomla/administrator/index.php` | 1.236 request | **`Python-urllib/2.7`** (konsisten di semua request) |
+
+~12 request/detik dengan satu User-Agent yang sama persis di semua request — ini pola
+tool exploit otomatis, bukan brute-force manual atau browsing manusia. Dicatat sebagai
+**T1190 (Exploit Public-Facing Application)**: initial access-nya lewat exploitasi
+komponen admin Joomla, bukan credential brute-force biasa.
+
+> Gap telemetry: tidak ditemukan event Sysmon `EventID=11` (FileCreate) untuk file
+> `agent.php` di rentang `21:46:53`–`21:55:22` (antara exploit selesai dan akses
+> pertama ke webshell). Mekanisme persis bagaimana file itu di-drop ke disk **tidak
+> bisa dipastikan dari data yang tersedia** — kemungkinan FileCreate logging untuk
+> proses IIS worker tidak di-enable di konfigurasi Sysmon dataset ini.
+
+### 4. Web shell — `/joomla/agent.php`
+
+```
+index=botsv1 sourcetype=iis clientip="23.22.63.114" cs_uri_stem="*agent.php*"
+| table _time, cs_method, cs_uri_stem, sc_status, cs_User_Agent, cs_Referer
+| sort _time
+```
+
+194 request **GET**, `21:55:22` – `22:21:34` (~26 menit), dengan **183 kombinasi
+User-Agent + Referer berbeda** di tiap request (browser lawas disimulasikan acak:
+Firefox/Opera/Chrome versi random, referer palsu dari hasil pencarian Google/redirect
+situs lain). Ini bukan sesi browsing organik — ini **T1036 (Masquerading)**: traffic
+webshell disamarkan supaya tidak konsisten/mudah dikenali lewat satu signature
+UA/Referer di log.
+
+`agent.php` dicatat sebagai **T1505.003 (Server Software Component: Web Shell)**.
+
+### 5. Hand-off ke reverse shell langsung (port non-standar)
+
+```
+index=botsv1 sourcetype=fgt_traffic srcip="192.168.250.70" dstip="23.22.63.114"
+| table _time, dstport, service, duration, sentbyte, rcvdbyte, sentpkt, rcvdpkt
+| sort _time
+```
+
+| `_time` | `dstport` | `duration` | `sentbyte` (OUT) | `rcvdbyte` (IN) |
+|---|---|---|---|---|
+| `22:10:21` | 1337 | 240s | 318 | 212 |
+| `22:17:46` | 1337 | 240s | 318 | 212 |
+| `22:19:12` | 1337 | 2s | 8.038 | 569.600 |
+| `22:22:03` | **3791** | **1.545s (~25,75 menit)** | 112.524 | **1.336.289** |
+
+Koneksi `3791` mulai jam `22:22:03` — **29 detik setelah** request HTTP terakhir ke
+`agent.php` (`22:21:34`). Timeline ini membuktikan `3791` **bukan** proses upload
+`agent.php` (webshell itu sudah aktif 26 menit sebelumnya), melainkan **sesi lanjutan
+langsung ke server setelah sesi HTTP webshell berhenti** — pola hand-off dari web
+shell (HTTP) ke reverse shell (raw TCP). Dicatat sebagai **T1571 (Non-Standard Port)**
+untuk kedua port (`1337`, `3791`).
+
+Arah byte di sesi `3791` penting: `sentbyte` (keluar dari server, 110 KB) jauh lebih
+kecil dari `rcvdbyte` (masuk ke server, **1,3 MB**). Data besar mengalir **masuk**,
+bukan keluar — jadi ini **bukan exfiltrasi**. Lebih cocok dicatat sebagai
+**T1105 (Ingress Tool Transfer)**: attacker mendorong data/payload besar ke server
+lewat sesi ini.
+
+![fgt_traffic raw event — NAT 192.168.250.70 ke 71.39.18.126, applist Honeypot-Access](../splunk/botsv1/assets/botsv1-fgttraffic-nat-we1149srv-71-39-18-126.png)
+
+## Findings
+
+**IOC:**
+- Host korban: `we1149srv` / `192.168.250.70` (IIS + Joomla), NAT publik `71.39.18.126`
+- Attacker/C2: `23.22.63.114` (`ec2-23-22-63-114.compute-1.amazonaws.com`), ditag
+  FortiGuard `applist="Honeypot-Access"`
+- Web shell: `/joomla/agent.php`
+- Endpoint exploit awal: `/joomla/administrator/index.php`
+- Port non-standar: `1337` (webshell check-in awal), `3791` (reverse shell, 25,75 menit)
+
+**Behaviors kunci:**
+- Exploit otomatis (tool signature `Python-urllib/2.7`, ~12 req/detik, 1.236 request
+  dalam 103 detik) ke komponen admin Joomla — bukan brute-force manual
+- Web shell diakses 194x lewat HTTP dengan User-Agent + Referer acak tiap request
+  (anti-signature evasion)
+- Hand-off dari webshell HTTP ke reverse shell TCP langsung (29 detik setelah sesi
+  HTTP terakhir)
+- Transfer data besar (1,3 MB) masuk ke server lewat sesi reverse shell, arah
+  kebalikan dari pola exfiltrasi
+
+**Yang di-rule-out secara eksplisit:**
+- `71.39.18.122` — IP mirip (`71.39.18.126` vs `.122`) yang ketemu gak sengaja saat
+  pivot ke `fgt_traffic`, ternyata cuma internet background scanning (Telnet dari
+  Rusia, SMB/RPC/SSH dari berbagai negara) — tidak ada bukti `transip` yang
+  menghubungkannya ke host ini
+- Hosting AWS EC2 pada `23.22.63.114` — bukan indikator legitimasi
+- Hipotesis "exfiltrasi" di sesi port `3791` — dibantah oleh arah byte (`rcvdbyte` >
+  `sentbyte`, data masuk bukan keluar)
+- Hipotesis "upload `agent.php` lewat port `3791`" — dibantah oleh timeline (webshell
+  sudah aktif 26 menit sebelum sesi `3791` terbuka)
+
+**Gap telemetry:**
+- Tidak ada event Sysmon EventID 11 (FileCreate) untuk `agent.php` — mekanisme upload
+  awal webshell tidak terkonfirmasi dari data yang tersedia
+- Isi payload/command di sesi webshell & reverse shell tidak terlihat dari log IIS
+  W3C (tidak mencatat body request/response) — klaim command terenkripsi/obfuscated
+  (T1001) **tidak bisa diverifikasi** tanpa data stream/pcap tambahan, jadi tidak
+  dimasukkan ke technique list di atas
+
+## Detection takeaway
+
+- **Log web (IIS/Apache) dengan satu User-Agent script (`Python-urllib`, `curl`,
+  `libwww-perl`, dll) yang membombardir endpoint admin CMS puluhan/ratusan request
+  per menit** — signature reliable buat exploit tool otomatis, sulit dipalsukan
+  karena tool exploit jarang spoof UA-nya sendiri di fase awal.
+- **Proses app pool/worker web server (`IIS APPPOOL\*`, `w3wp.exe`) yang bikin
+  koneksi outbound ke internet di luar port 80/443/database** — app pool secara
+  desain tidak butuh egress sembarangan; Sigma rule arahnya: "parent process
+  w3wp.exe atau sejenis, destination port bukan whitelist (80,443,1433,3306,...)".
+- **Korelasi HTTP access ke endpoint mencurigakan diikuti sesi TCP mentah ke IP yang
+  sama dalam waktu <1 menit** — pola hand-off web shell → reverse shell; firewall
+  session log (`fgt_traffic`) yang punya field `appcat`/`applist` custom (seperti
+  `Honeypot-Access`) sebaiknya alert langsung terlepas dari `action=allow/deny`.
+- **Perhatikan arah byte (`sentbyte` vs `rcvdbyte`), bukan cuma total volume**, saat
+  menilai sesi mencurigakan sebagai exfiltrasi vs ingress transfer — kesimpulan
+  arahnya bisa terbalik kalau cuma lihat angka besar tanpa cek arahnya.
+
+## References
+
+- Dataset: [github.com/splunk/botsv1](https://github.com/splunk/botsv1)
+- MITRE ATT&CK: [T1190](https://attack.mitre.org/techniques/T1190/), [T1505.003](https://attack.mitre.org/techniques/T1505/003/), [T1036](https://attack.mitre.org/techniques/T1036/), [T1571](https://attack.mitre.org/techniques/T1571/), [T1105](https://attack.mitre.org/techniques/T1105/)
+- Writeup lain dari lab yang sama: [`botsv1-cerber-ransomware-bobsmith.md`](botsv1-cerber-ransomware-bobsmith.md)
