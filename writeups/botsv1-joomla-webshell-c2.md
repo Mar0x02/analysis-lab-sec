@@ -3,7 +3,7 @@
 - **Lab:** [splunk/botsv1](../splunk/botsv1)
 - **Dataset:** [github.com/splunk/botsv1](https://github.com/splunk/botsv1) (`botsv1-attack-only.tgz`)
 - **Tool(s):** Splunk Enterprise + Splunk Add-on for Microsoft Windows
-- **ATT&CK technique(s):** T1110.001, T1505.003, T1036, T1571, T1105, T1071.001, T1001
+- **ATT&CK technique(s):** T1110.001, T1505.003, T1036, T1571, T1105, T1071.001, T1001, T1573 (kandidat, lihat catatan)
 
 ## Scenario
 
@@ -206,6 +206,41 @@ lewat sesi ini.
 
 ![fgt_traffic raw event — NAT 192.168.250.70 ke 71.39.18.126, applist Honeypot-Access](../splunk/botsv1/assets/botsv1-fgttraffic-nat-we1149srv-71-39-18-126.png)
 
+`fgt_traffic` cuma kasih total byte, gak kasih isi payload — jadi ditelusuri
+lagi lewat `sourcetype=stream:tcp` buat sesi yang sama (`src_ip=23.22.63.114
+src_port=3791`, `dest_ip=192.168.250.70`), siapa tahu ada konten mentahnya.
+Sourcetype ini ternyata gak punya field payload (cuma metadata sesi — mirip
+`fgt_traffic`), tapi ada satu field yang menarik:
+
+```json
+{
+  "src_ip": "23.22.63.114", "src_port": 3791,
+  "dest_ip": "192.168.250.70", "dest_port": 63394,
+  "app": "ssl",
+  "bytes_in": 8560, "bytes_out": 12436
+}
+```
+
+Splunk Stream nge-tag traffic ini sebagai **`app="ssl"`** — artinya ada pola
+byte yang mirip TLS handshake di sesi port non-standar `3791` ini. Tapi field
+sertifikat (`ssl_subject`, `ssl_cert_md5`, dst) **kosong semua** di ketiga event
+sesi ini — handshake-nya gak lengkap ke-parse. Total `bytes_in`+`bytes_out` di
+tiga event `stream:tcp` ini juga cuma **~49 KB**, jauh di bawah **1,3 MB** yang
+tercatat `fgt_traffic` — kemungkinan Stream cuma sempat nangkep bagian awal yang
+"kelihatan TLS", lalu berhenti parse begitu dianggap encrypted/opaque, sedangkan
+firewall tetap menghitung total byte tanpa peduli isinya.
+
+Dua kemungkinan, **tidak bisa dipastikan mana yang benar** dari data yang ada:
+1. Reverse shell ini beneran dibungkus TLS asli, tapi sertifikatnya gak
+   sempat ke-capture penuh.
+2. Tool C2-nya sengaja ngirim byte yang mirip TLS `ClientHello` di awal buat
+   menyamar dari traffic classifier/DPI — bukan handshake TLS beneran.
+
+Kalau benar ada lapisan TLS/SSL-like, ini nambah satu dimensi lagi di atas
+`T1571`: bukan cuma port non-standar, tapi kemungkinan **T1573 (Encrypted
+Channel)** di level transport — terpisah dari enkripsi custom yang sudah
+terbukti di webshell `agent.php` (T1001).
+
 ### 6. Domain C2 & gap kebijakan webfilter (`fgt_utm`)
 
 ```
@@ -271,6 +306,9 @@ Dua temuan dari sini:
   (anti-signature evasion)
 - Komunikasi webshell terenkripsi/encoded: tiap respons dibungkus tag hex acak
   berisi blob non-base64-polos (dikonfirmasi dari isi `dest_content`)
+- Sesi reverse shell port `3791` ditag `app="ssl"` oleh `stream:tcp` (mirip
+  TLS handshake), tapi sertifikat gak ke-capture penuh — kandidat T1573
+  (Encrypted Channel), belum terkonfirmasi 100% TLS asli vs byte yang menyamar
 - Hand-off dari webshell HTTP ke reverse shell TCP langsung (29 detik setelah sesi
   HTTP terakhir)
 - Transfer data besar (1,3 MB) masuk ke server lewat sesi reverse shell, arah
@@ -299,6 +337,10 @@ Dua temuan dari sini:
   keberhasilannya cuma bisa disimpulkan tidak langsung dari kemunculan webshell
 - Skema/kunci enkripsi persis komunikasi webshell (tag hex + blob non-base64-polos)
   belum dicoba dipecahkan — baru sebatas konfirmasi bahwa obfuscation-nya memang ada
+- Status `app="ssl"` di sesi reverse shell `3791` tidak disertai field sertifikat
+  (`ssl_subject`/`ssl_cert_md5`/dst kosong) — gak bisa dipastikan apakah ini TLS
+  asli atau cuma byte yang menyamar TLS; `stream:tcp` juga cuma nangkep ~49 KB
+  dari total 1,3 MB yang tercatat `fgt_traffic`, jadi gak lengkap buat kesimpulan final
 
 ## Detection takeaway
 
@@ -331,5 +373,5 @@ Dua temuan dari sini:
 ## References
 
 - Dataset: [github.com/splunk/botsv1](https://github.com/splunk/botsv1)
-- MITRE ATT&CK: [T1110.001](https://attack.mitre.org/techniques/T1110/001/), [T1505.003](https://attack.mitre.org/techniques/T1505/003/), [T1036](https://attack.mitre.org/techniques/T1036/), [T1571](https://attack.mitre.org/techniques/T1571/), [T1105](https://attack.mitre.org/techniques/T1105/), [T1071.001](https://attack.mitre.org/techniques/T1071/001/), [T1001](https://attack.mitre.org/techniques/T1001/)
+- MITRE ATT&CK: [T1110.001](https://attack.mitre.org/techniques/T1110/001/), [T1505.003](https://attack.mitre.org/techniques/T1505/003/), [T1036](https://attack.mitre.org/techniques/T1036/), [T1571](https://attack.mitre.org/techniques/T1571/), [T1105](https://attack.mitre.org/techniques/T1105/), [T1071.001](https://attack.mitre.org/techniques/T1071/001/), [T1001](https://attack.mitre.org/techniques/T1001/), [T1573](https://attack.mitre.org/techniques/T1573/) (kandidat)
 - Writeup lain dari lab yang sama: [`botsv1-cerber-ransomware-bobsmith.md`](botsv1-cerber-ransomware-bobsmith.md), [`botsv1-acunetix-vulnscan-40-80-148-42.md`](botsv1-acunetix-vulnscan-40-80-148-42.md)
