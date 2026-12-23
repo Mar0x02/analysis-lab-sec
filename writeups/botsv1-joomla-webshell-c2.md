@@ -41,6 +41,15 @@ port `1337` — itu kandidat IOC kuat sejak awal.
 
 ![XmlWinEventLog IIS APPPOOL joomla outbound 1337 & 80 dengan DestinationHostname](../splunk/botsv1/assets/botsv1-xmlwineventlog-joomla-apppool-outbound-1337-80-hostname.png)
 
+> `108.161.187.134:80` dicek terpisah lewat `fgt_utm` (`dstip=108.161.187.134`):
+> `hostname="update.joomla.org"`, URL yang diakses semuanya manifest resmi
+> (`/jed/list.xml`, `/core/list.xml`, `/core/extensions/com_joomlaupdate.xml`,
+> `/language/translationlist_3.xml`), `cat=52 "Information Technology"`. Ini
+> perilaku bawaan **Joomla Update Component** — CMS ngecek update core/extension/
+> bahasa secara otomatis — bukan bagian dari serangan. **Di-rule-out.**
+>
+> ![fgt_utm — 108.161.187.134 hostname update.joomla.org, cat Information Technology](../splunk/botsv1/assets/botsv1-fgtutm-108-161-187-134-update-joomla-org-benign.png)
+
 ### 2. Konfirmasi NAT — IP publik host ini
 
 Di `fgt_traffic`, dicari event dengan `srcip=192.168.250.70` untuk tahu IP publik
@@ -210,6 +219,9 @@ Dua temuan dari sini:
   kebijakan, bukan gap deteksi
 
 **Yang di-rule-out secara eksplisit:**
+- `108.161.187.134:80` — `hostname="update.joomla.org"`, URL manifest resmi
+  (`jed/list.xml`, `core/list.xml`, dll), `cat=52 "Information Technology"` —
+  perilaku bawaan Joomla Update Component, bukan C2
 - Hosting AWS EC2 pada `23.22.63.114` — bukan indikator legitimasi
 - Hipotesis "exfiltrasi" di sesi port `3791` — dibantah oleh arah byte (`rcvdbyte` >
   `sentbyte`, data masuk bukan keluar)
