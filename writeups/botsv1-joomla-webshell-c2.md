@@ -207,4 +207,4 @@ lewat sesi ini.
 
 - Dataset: [github.com/splunk/botsv1](https://github.com/splunk/botsv1)
 - MITRE ATT&CK: [T1190](https://attack.mitre.org/techniques/T1190/), [T1505.003](https://attack.mitre.org/techniques/T1505/003/), [T1036](https://attack.mitre.org/techniques/T1036/), [T1571](https://attack.mitre.org/techniques/T1571/), [T1105](https://attack.mitre.org/techniques/T1105/)
-- Writeup lain dari lab yang sama: [`botsv1-cerber-ransomware-bobsmith.md`](botsv1-cerber-ransomware-bobsmith.md)
+- Writeup lain dari lab yang sama: [`botsv1-cerber-ransomware-bobsmith.md`](botsv1-cerber-ransomware-bobsmith.md), [`botsv1-acunetix-vulnscan-40-80-148-42.md`](botsv1-acunetix-vulnscan-40-80-148-42.md)

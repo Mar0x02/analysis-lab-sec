@@ -2,9 +2,10 @@
 
 Sumber: https://github.com/splunk/botsv1
 
-Status: **selesai** — dua kasus:
+Status: **selesai** — tiga kasus:
 - [Rantai infeksi ransomware Cerber (`bob.smith`)](../../writeups/botsv1-cerber-ransomware-bobsmith.md)
 - [Web shell & C2 reverse shell lewat Joomla (`we1149srv`)](../../writeups/botsv1-joomla-webshell-c2.md)
+- [Vulnerability scan otomatis Acunetix (`40.80.148.42`)](../../writeups/botsv1-acunetix-vulnscan-40-80-148-42.md)
 
 ## Lingkungan lab
 - Laptop Windows (RAM 8GB) + VirtualBox
