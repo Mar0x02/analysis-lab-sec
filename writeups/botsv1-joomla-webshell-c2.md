@@ -14,8 +14,9 @@ server ini — bagaimana attacker masuk, apa yang di-drop, dan ke mana komunikas
 lanjutannya mengarah.
 
 Scope log yang dipakai: `XmlWinEventLog` (Sysmon EventID 3 — network connection),
-log web IIS (W3C — `cs_uri_stem`, `cs_User_Agent`, `cs_Referer`), dan Fortigate
-(`fgt_traffic`).
+log web IIS (W3C — `cs_uri_stem`, `cs_User_Agent`, `cs_Referer`), Fortigate
+(`fgt_traffic`, `fgt_utm`), `stream:http`/`stream:tcp` (Splunk Stream), dan
+Suricata IDS (`eve.json` — `http`, `fileinfo`, `tls`, `alert`).
 
 ## Investigation
 
@@ -111,6 +112,11 @@ literally `passwd=batman` — cocok banget sama hostname asli server ini,
 `imreallynotbatman.com` (dikonfirmasi lewat header `Location` di
 [writeup Acunetix](botsv1-acunetix-vulnscan-40-80-148-42.md)).
 
+Dicek silang ke `sourcetype=suricata` (`event_type=http`, `src_ip=23.22.63.114`):
+jumlah event HTTP ke `administrator/index.php` persis **1.236** — sama persis
+sama angka dari log IIS maupun `stream:http`. Tiga sourcetype independen
+(IIS, Stream, Suricata) sepakat di angka yang sama, jadi count-nya solid.
+
 Momen "berhasil login"-nya sendiri **tidak ada di capture ini**. Semua 412
 respons balik ke halaman login yang ukurannya identik (5.885 byte) — gak ada
 satupun yang nunjukin halaman dashboard admin. Setelah percobaan terakhir jam
@@ -157,6 +163,14 @@ webshell disamarkan supaya tidak konsisten/mudah dikenali lewat satu signature
 UA/Referer di log.
 
 ![Log IIS raw — request agent.php dengan User-Agent & Referer acak tiap request](../splunk/botsv1/assets/botsv1-iis-agentphp-random-ua-referer-raw.png)
+
+Dicek silang lagi ke `sourcetype=suricata` (`event_type=http`, URL `agent.php`):
+persis **194 event** juga — konsisten sama log IIS. Tapi ada satu detail baru:
+`http.hostname` di semua 194 request ini bukan domain `imreallynotbatman.com`,
+melainkan **IP NAT publiknya langsung, `71.39.18.126`**. Jadi begitu webshell
+aktif, attacker switch dari akses pakai domain (fase brute-force) ke akses
+pakai raw IP (fase operasi webshell) — detail kecil, tapi konsisten sama
+"semakin disamarkan semakin ke tahap lanjut".
 
 `agent.php` dicatat sebagai **T1505.003 (Server Software Component: Web Shell)**.
 
@@ -241,6 +255,16 @@ Kalau benar ada lapisan TLS/SSL-like, ini nambah satu dimensi lagi di atas
 Channel)** di level transport — terpisah dari enkripsi custom yang sudah
 terbukti di webshell `agent.php` (T1001).
 
+Sempat dicoba cross-check ke `sourcetype=suricata` (`event_type=tls`) buat
+cari handshake TLS asli di sesi ini — **nihil**, gak ada satupun event TLS
+tercatat buat `23.22.63.114` di seluruh dataset Suricata yang ada. Tapi ini
+**bukan bukti kuat** ke arah "bukan TLS asli": rentang waktu capture
+Suricata yang tersedia cuma sampai `16:22:36` waktu lokal (`22:22:36` UTC) —
+cuma **33 detik** setelah sesi `3791` mulai (`22:22:03`), padahal sesi itu
+sendiri berlangsung 25,75 menit. Jadi mayoritas sesi `3791` ada **di luar**
+jendela waktu capture Suricata yang tersedia — absennya event TLS di sini
+lebih karena keterbatasan cakupan data, bukan konfirmasi negatif yang solid.
+
 ### 6. Domain C2 & gap kebijakan webfilter (`fgt_utm`)
 
 ```
@@ -257,16 +281,21 @@ network, `fgt_utm` buat sisi webfilter/app-control).
 Isi event yang penting:
 
 ```
-hostname="pranklassinebracket.jumpingcrab.com:1337"
+hostname="prankglassinebracket.jumpingcrab.com:1337"
 url="/poisonivy-is-coming-for-you-batman.jpeg"
 service=HTTP action=passthrough
 msg="URL belongs to an allowed category in policy" method=domain
 cat=26 catdesc="Malicious Websites" crscore=30 crlevel=high
 ```
 
+> Koreksi: versi sebelumnya nulis hostname-nya `pranklassinebracket` (tanpa
+> "g"). Ternyata itu salah baca dari screenshot `fgt_utm`. Ejaan yang benar,
+> dikonfirmasi dari `sourcetype=suricata` (field JSON `http.hostname`, bukan
+> OCR dari gambar): **`prankglassinebracket.jumpingcrab.com`**.
+
 Dua temuan dari sini:
 
-1. **Domain C2 baru:** `pranklassinebracket.jumpingcrab.com` — `jumpingcrab.com`
+1. **Domain C2 baru:** `prankglassinebracket.jumpingcrab.com` — `jumpingcrab.com`
    adalah provider Dynamic DNS gratis, pola umum yang dipakai attacker supaya
    bisa ganti-ganti IP backend tanpa ganti nama domain. URL path-nya sendiri
    (`/poisonivy-is-coming-for-you-batman.jpeg`) berisi referensi eksplisit ke
@@ -274,6 +303,32 @@ Dua temuan dari sini:
    penanda/taunt dari pembuat skenario. Traffic-nya `service=HTTP`, jadi C2 ini
    jalan di atas protokol HTTP walau portnya non-standar (`1337`) — dicatat
    sebagai **T1071.001 (Application Layer Protocol: Web Protocols)**.
+
+   Detail transaksinya sendiri kebuka lengkap lewat `sourcetype=suricata`
+   (`event_type=fileinfo`):
+
+   ```json
+   {
+     "http": {
+       "hostname": "prankglassinebracket.jumpingcrab.com",
+       "url": "/poisonivy-is-coming-for-you-batman.jpeg",
+       "http_content_type": "image/jpeg",
+       "http_method": "GET", "protocol": "HTTP/1.0", "status": 200,
+       "length": 107276
+     },
+     "fileinfo": {"state": "TRUNCATED", "stored": false, "size": 1280}
+   }
+   ```
+
+   File-nya **104 KB** (`length=107276`), dikasih `Content-Type: image/jpeg`
+   — hampir pasti bukan gambar asli, lebih mungkin payload yang disamarkan
+   sebagai file gambar (masquerading lewat ekstensi/content-type, bukan cuma
+   nama). Suricata cuma sempat extract **1.280 byte pertama** sebelum
+   `state="TRUNCATED"` dan `stored=false` — isi file aslinya gak ke-capture,
+   tapi metadata transaksinya (hostname, URL, ukuran, content-type) solid
+   sebagai bukti **T1105 (Ingress Tool Transfer)** tambahan di luar sesi
+   `3791` yang sudah dibahas di bagian 5.
+
 2. **Gap kebijakan, bukan gap deteksi:** FortiGuard **sudah benar** mengenali
    domain ini — `cat=26 "Malicious Websites"`, `crlevel=high` — tapi traffic
    tetap **`action=passthrough`** karena profil webfilter (`profile="monitor-all"`)
@@ -284,15 +339,24 @@ Dua temuan dari sini:
 
 ![fgt_utm webfilter — domain C2 dikategorikan Malicious Websites (crlevel=high) tapi action=passthrough](../splunk/botsv1/assets/botsv1-fgtutm-webfilter-malicious-category-allowed-policy-gap.png)
 
+Satu catatan tambahan dari `sourcetype=suricata`: dari **3.273 event total**
+(http, flow, fileinfo) buat `src_ip=23.22.63.114` di seluruh dataset ini,
+**gak ada satupun `event_type=alert`**. Padahal ada webshell aktif, brute-force
+412 password, dan nama file yang eksplisit nyebut PoisonIvy — ruleset Suricata
+di lab ini gak fire signature apapun buat traffic ini. Deteksinya di kasus ini
+justru datang dari FortiGuard (`fgt_utm`/kategori webfilter) dan korelasi manual
+antar sourcetype, bukan dari NIDS alert.
+
 ## Findings
 
 **IOC:**
 - Host korban: `we1149srv` / `192.168.250.70` (IIS + Joomla), NAT publik `71.39.18.126`
 - Attacker/C2: `23.22.63.114` (`ec2-23-22-63-114.compute-1.amazonaws.com`), ditag
   FortiGuard `applist="Honeypot-Access"`
-- Domain C2: `pranklassinebracket.jumpingcrab.com` (Dynamic DNS), dikategorikan
+- Domain C2: `prankglassinebracket.jumpingcrab.com` (Dynamic DNS), dikategorikan
   FortiGuard `cat=26 "Malicious Websites"`, `crlevel=high`
-- URL C2: `/poisonivy-is-coming-for-you-batman.jpeg`
+- URL C2: `/poisonivy-is-coming-for-you-batman.jpeg` (104 KB, `Content-Type:
+  image/jpeg` — payload disamarkan sebagai gambar, confirmed `sourcetype=suricata`)
 - Web shell: `/joomla/agent.php`
 - Endpoint brute-force: `/joomla/administrator/index.php` (`username=admin`,
   412 password unik dicoba, termasuk `batman`)
@@ -303,7 +367,11 @@ Dua temuan dari sini:
   tetap, tool signature `Python-urllib/2.7`, ~12 req/detik, 1.236 request dalam
   103 detik) — dieksekusi otomatis, bukan exploit kerentanan aplikasi
 - Web shell diakses 194x lewat HTTP dengan User-Agent + Referer acak tiap request
-  (anti-signature evasion)
+  (anti-signature evasion); count 1.236 (brute-force) dan 194 (webshell) ini
+  konsisten persis di tiga sourcetype independen (IIS, `stream:http`, Suricata)
+- Payload 104 KB diunduh dari C2 (`/poisonivy-is-coming-for-you-batman.jpeg`,
+  `Content-Type: image/jpeg`) — disamarkan sebagai file gambar, isi asli gak
+  ke-capture (Suricata truncated di 1.280 byte)
 - Komunikasi webshell terenkripsi/encoded: tiap respons dibungkus tag hex acak
   berisi blob non-base64-polos (dikonfirmasi dari isi `dest_content`)
 - Sesi reverse shell port `3791` ditag `app="ssl"` oleh `stream:tcp` (mirip
@@ -341,6 +409,13 @@ Dua temuan dari sini:
   (`ssl_subject`/`ssl_cert_md5`/dst kosong) — gak bisa dipastikan apakah ini TLS
   asli atau cuma byte yang menyamar TLS; `stream:tcp` juga cuma nangkep ~49 KB
   dari total 1,3 MB yang tercatat `fgt_traffic`, jadi gak lengkap buat kesimpulan final
+- Cross-check ke Suricata (`event_type=tls`) buat sesi `3791` nihil hasil, tapi
+  capture Suricata yang tersedia berhenti 33 detik setelah sesi ini mulai —
+  gak cukup buat konfirmasi/bantah T1573 secara definitif
+- Isi asli payload `/poisonivy-is-coming-for-you-batman.jpeg` (104 KB) gak
+  ke-capture — Suricata cuma nyimpen 1.280 byte pertama lalu truncated
+- Suricata gak fire `alert` apapun buat IP ini sepanjang dataset yang ada
+  (0 dari 3.273 event) — ruleset-nya gak ke-tune buat pola serangan ini
 
 ## Detection takeaway
 
@@ -363,6 +438,11 @@ Dua temuan dari sini:
 - **Perhatikan arah byte (`sentbyte` vs `rcvdbyte`), bukan cuma total volume**, saat
   menilai sesi mencurigakan sebagai exfiltrasi vs ingress transfer — kesimpulan
   arahnya bisa terbalik kalau cuma lihat angka besar tanpa cek arahnya.
+- **NIDS (Suricata/Snort) yang gak fire alert bukan berarti traffic-nya bersih**:
+  di kasus ini NIDS nihil alert sama sekali walau ada webshell aktif dan nama
+  file eksplisit nyebut malware — jangan jadiin "zero alert dari NIDS" sebagai
+  sinyal aman; perlu dikombinasi sama sourcetype lain (web log, firewall app
+  tagging) yang kebetulan nangkep di kasus ini lewat jalur lain.
 - **Audit profil webfilter per kategori FortiGuard, bukan cuma pasang-dan-lupa**:
   kasus ini `crlevel=high`/`cat=26 Malicious Websites` sudah benar terdeteksi tapi
   policy-nya `profile="monitor-all"` sehingga tetap `action=passthrough`. Kategori
