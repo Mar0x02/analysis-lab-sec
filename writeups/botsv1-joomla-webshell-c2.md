@@ -112,6 +112,8 @@ situs lain). Ini bukan sesi browsing organik — ini **T1036 (Masquerading)**: t
 webshell disamarkan supaya tidak konsisten/mudah dikenali lewat satu signature
 UA/Referer di log.
 
+![Log IIS raw — request agent.php dengan User-Agent & Referer acak tiap request](../splunk/botsv1/assets/botsv1-iis-agentphp-random-ua-referer-raw.png)
+
 `agent.php` dicatat sebagai **T1505.003 (Server Software Component: Web Shell)**.
 
 ### 5. Hand-off ke reverse shell langsung (port non-standar)
