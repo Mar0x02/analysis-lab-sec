@@ -109,11 +109,26 @@ ini pola dictionary/wordlist credential brute-force klasik (password umum:
 `baseball`, `abc123`, `qwerty`, `monkey`, dst). Salah satu yang dicoba bahkan
 literally `passwd=batman` — cocok banget sama hostname asli server ini,
 `imreallynotbatman.com` (dikonfirmasi lewat header `Location` di
-[writeup Acunetix](botsv1-acunetix-vulnscan-40-80-148-42.md)). Password mana
-yang akhirnya berhasil tidak bisa dipastikan langsung dari capture ini — halaman
-redirect login Joomla tampil identik baik gagal maupun berhasil — tapi
-keberhasilannya terbukti tidak langsung lewat kemunculan webshell `agent.php`
-beberapa menit kemudian.
+[writeup Acunetix](botsv1-acunetix-vulnscan-40-80-148-42.md)).
+
+Momen "berhasil login"-nya sendiri **tidak ada di capture ini**. Semua 412
+respons balik ke halaman login yang ukurannya identik (5.885 byte) — gak ada
+satupun yang nunjukin halaman dashboard admin. Setelah percobaan terakhir jam
+`21:46:51`, traffic dari IP ini langsung **kosong total selama ~8,5 menit** —
+baru muncul lagi jam `21:55:22`, dan saat itu dia **udah langsung pakai**
+`agent.php`:
+
+```
+21:46:51  GET administrator/index.php  (halaman login, 5.885 byte — masih gagal)
+          ... gap ~8,5 menit, nihil traffic ...
+21:55:22  GET agent.php  (webshell langsung dipakai)
+```
+
+Jadi secara log: gak ada bukti request mana yang berhasil, bahkan gak ada bukti
+sesi admin yang berhasil login itu sendiri (kemungkinan terjadi di jeda yang
+gak ke-capture) — yang kebukti cuma dua ujungnya: brute-force 412 password, lalu
+tahu-tahu webshell sudah aktif. Keberhasilannya cuma bisa disimpulkan **tidak
+langsung** dari kemunculan `agent.php` itu sendiri.
 
 Ini mengoreksi kesimpulan awal: bukan "exploit tool generik", tapi
 **T1110.001 (Brute Force: Password Guessing)** — wordlist credential brute-force
@@ -278,9 +293,10 @@ Dua temuan dari sini:
 **Gap telemetry:**
 - Tidak ada event Sysmon EventID 11 (FileCreate) untuk `agent.php` — mekanisme upload
   awal webshell tidak terkonfirmasi dari data yang tersedia
-- Password spesifik yang berhasil login dari wordlist 412 kata tidak bisa dipastikan
-  langsung (halaman redirect login Joomla identik baik gagal maupun berhasil) —
-  keberhasilannya cuma terbukti tidak langsung lewat kemunculan webshell
+- Momen/password mana yang berhasil login tidak ada di capture sama sekali —
+  traffic dari `23.22.63.114` kosong total ~8,5 menit (`21:46:51`–`21:55:22`)
+  antara percobaan brute-force terakhir dan pemakaian pertama `agent.php`;
+  keberhasilannya cuma bisa disimpulkan tidak langsung dari kemunculan webshell
 - Skema/kunci enkripsi persis komunikasi webshell (tag hex + blob non-base64-polos)
   belum dicoba dipecahkan — baru sebatas konfirmasi bahwa obfuscation-nya memang ada
 
